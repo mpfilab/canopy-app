@@ -1,0 +1,10 @@
+# scripts must keep the line ends they were written with, whatever system clones or downloads them
+*.sh       text eol=lf
+*.command  text eol=lf
+*.py       text eol=lf
+# Windows scripts: stored byte for byte (CRLF; the .ps1 also starts with a UTF-8 byte-order mark)
+*.bat      -text
+*.ps1      -text
+*.png      binary
+*.jpg      binary
+*.webp     binary

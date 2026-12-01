@@ -1,0 +1,160 @@
+import { useEffect } from 'react'
+
+// In-app user guide + methods. Trait / flag / segmentation texts come from the API (/api/meta),
+// the same source as the Excel how_measured sheet, so the two cannot drift apart.
+const TOC = [
+  ['quick', '快速開始'], ['photos', '照片要準備成什麼樣子'], ['seg', '電腦怎麼找植株'], ['flags', '黃框是什麼意思'],
+  ['traits', '每個數值怎麼量'], ['stats', '統計怎麼算、要注意什麼'], ['scale', '比例尺：把像素換成公分'], ['excel', 'Excel 各分頁'], ['library', '影像資料庫與自動標記'], ['tray', '整盤模式'], ['frames', '整張切株：從原始照片切出每一株'],
+]
+
+export default function Guide({ meta, anchor, back }) {
+  useEffect(() => { if (anchor && meta) document.getElementById('g-' + anchor)?.scrollIntoView({ block: 'start' }) }, [anchor, meta])
+  const T = meta?.trait_docs ?? {}
+  return (
+    <div className="guide">
+      <section className="card">
+        <div className="ctrl"><button className="ghost" onClick={back}>← 回到 app</button><span className="muted small">v{meta?.version} · 這一頁的數值說明與 Excel 的 how_measured 分頁是同一份</span></div>
+        <nav className="toc">{TOC.map(([id, t], k) => <a key={id} href={'#g-' + id} onClick={e => { e.preventDefault(); document.getElementById('g-' + id)?.scrollIntoView({ behavior: 'smooth' }) }}>{k + 1}. {t}</a>)}</nav>
+      </section>
+
+      <section className="card" id="g-quick">
+        <h2>1 · 快速開始（單株模式）</h2>
+        <ol className="howto big">
+          <li><b>建立實驗</b>：上方輸入名稱 → 建立新實驗。一個實驗 = 一次要一起比較的照片。</li>
+          <li><b>① 上傳</b>：選擇資料夾。上傳時電腦自動圈出每張的植株；資料夾照儀器命名（<code>A-1/2026-06-08_13-48-07/plant-03/Color.png</code> 或 <code>0608 A1</code>）會自動標記光照、日期、株號。也可以從「資料庫」頁直接匯入。</li>
+          <li><b>② 檢查圈選</b>：只看黃框。每張會寫「這是什麼意思／你要做什麼」；圈得對按 Enter，圈錯就點區塊切換，壞照片按排除。</li>
+          <li><b>③ 分組</b>：用資料夾名稱、檔名或手動，把每張照片指定到光照條件；先預覽再套用。預覽和下方都會顯示每個條件裡圈選的植株縮圖，點縮圖看大圖。</li>
+          <li><b>④ 比較與匯出</b>：選對照組和指標，看每株一點的圖與 Dunnett 檢定。滑過點會顯示那株，點一下看大圖；表格下方列出每個條件的植株縮圖（依指標由小到大）。最後下載 Excel。</li>
+        </ol>
+        <p className="small muted">上方步驟列會顯示每一步還剩多少事（例如「3 張待確認」「5 張未分組」）。可以隨時跳回前面的步驟修改，所有修改都會保存並記錄。</p>
+      </section>
+
+      <section className="card" id="g-photos">
+        <h2>2 · 照片要準備成什麼樣子</h2>
+        <ul className="dots">
+          <li><b>一張一株</b>，從正上方拍。照片中間那株是主角；鄰株伸進來的葉子會被自動排除。</li>
+          <li><b>最好是背景透明的 PNG</b>（3D 儀器的去背輸出）：電腦直接用透明度判斷植株，不受葉色影響，紅葉品種也不會漏。沒有透明背景的照片會改用顏色閾值（綠葉）。</li>
+          <li><b>裁切框要比植株大</b>：植株碰到畫面邊緣的部分量不到，面積會偏小（app 會標 ✂ 並在 Excel 註明）。後期大株最容易發生。</li>
+          <li><b>同一個實驗的照片要用同樣的倍率</b>：像素數才能互相比較；要換成 cm² 需要比例尺（第 7 節）。</li>
+          <li><b>統一在白光下拍</b>：在紅藍 LED 處理光下拍，色相會偏，不同條件不能比色相。</li>
+        </ul>
+      </section>
+
+      <section className="card" id="g-seg">
+        <h2>3 · 電腦怎麼找植株</h2>
+        <ol className="howto">{(meta?.seg_steps ?? []).map(([t, d], k) => <li key={k}><b>{t}</b>：{d}</li>)}</ol>
+        <figure className="fig" style={{ maxWidth: 420 }}><img src="/guide/review_neighbour.jpg" width={537} height={820} alt="鄰株葉片被自動切開的例子" />
+          <figcaption>例：綠 = 這株（算進），橘 = 從上方伸進來、黏在一起的鄰株葉片（自動切開，不算進），紅 = 另一塊鄰株。右側直線是儀器輸出的裁切線，所以這張也標了「超出畫面」。</figcaption></figure>
+      </section>
+
+      <section className="card" id="g-flags">
+        <h2>4 · 黃框是什麼意思</h2>
+        <p>黃框 = 電腦不確定，需要人看一眼。確認過（按「圈得對」或點過區塊）就會變成通過，但旗標會留在 Excel。</p>
+        <div className="flaggrid">{Object.entries(meta?.flag_docs ?? {}).map(([k, d]) => <div key={k} className="why">
+          <b>{d.tag} {d.title}</b> <code className="small">{k}</code>
+          <p><span className="k">這是什麼意思</span>{d.meaning}</p><p><span className="k">你要做什麼</span>{d.action}</p></div>)}</div>
+      </section>
+
+      <section className="card" id="g-traits">
+        <h2>5 · 每個數值怎麼量</h2>
+        <p>所有數值都只用「算進這株」的區塊（圈選圖上的綠色）計算。面積、凸包、周長、寬、高用 PlantCV 4.11 的 <code>analyze.size</code>，和整盤模式定義相同。單張檢視的「量測方式」分頁會把這些線畫在每一張照片上。</p>
+        <div className="figrow">
+          <figure className="fig"><img src="/guide/measure_elongated.jpg" width={656} height={525} alt="細長植株的量測圖" />
+            <figcaption>細長、鬆散的植株：面積 106,449 px、凸包 152,017 px → 緊密度 <b>0.70</b></figcaption></figure>
+          <figure className="fig"><img src="/guide/measure_compact.jpg" width={730} height={820} alt="緊密植株的量測圖" />
+            <figcaption>緊密的大株：面積 459,196 px、凸包 580,439 px → 緊密度 <b>0.79</b></figcaption></figure>
+        </div>
+        <p className="legendline"><span className="sw g" />綠色填色 = 面積（數像素） <span className="sw m" />洋紅線 = 凸包 <span className="sw w" />白線 = 周長 <span className="sw y" />黃框 = 寬（W）、高（H）</p>
+        <div className="traitcards">{(meta?.traits ?? []).map(k => { const d = T[k]; return d && <div key={k} className="tcard">
+          <h3>{d.zh} <span className="muted">{d.en}</span> <code>{k}</code></h3>
+          <p className="small muted">單位：{d.unit}</p>
+          <p><span className="k">代表什麼</span>{d.meaning}</p>
+          <p><span className="k">怎麼量</span>{d.how}</p>
+          <p className="formula">{d.formula}</p>
+          <p><span className="k">注意</span>{d.caveat}</p></div> })}</div>
+        <p className="small">有設定比例尺時另有 <code>_cm</code>（長度 ÷ px/cm）與 <code>_cm2</code>（面積 ÷ (px/cm)²）欄位。</p>
+      </section>
+
+      <section className="card" id="g-stats">
+        <h2>6 · 統計怎麼算、要注意什麼</h2>
+        <ul className="dots">{Object.entries(meta?.tests ?? {}).map(([k, v]) => <li key={k}><code>{k}</code>：{v}</li>)}</ul>
+        <div className="note">⚠️ {meta?.note}</div>
+        <p className="small">實際做法：要說光照造成差異，需要同一個條件在不同架或不同批次重複（例如每批隨機換架，或固定放一個 anchor 條件）。目前的 p 值適合用來篩選「值得重複驗證的條件」。</p>
+      </section>
+
+      <section className="card" id="g-scale">
+        <h2>7 · 比例尺：把像素換成公分</h2>
+        <p>照片上的數值原本都是像素。只要每張植物照片都是同一台相機、同樣高度、同樣解析度拍的，量一次「1 公分是幾個像素」就能全部換算。</p>
+        <ol className="howto">
+          <li><b>拍一張有尺的照片</b>：和植物照片同樣的相機、高度、解析度（不要另外裁切或縮小）。尺平放在盆面的高度，刻度朝上。能的話在畫面中央和邊緣各放一次，橫的和直的各一次。</li>
+          <li>到右上角工具區的 <b>比例尺 Scale</b> 頁，取個名稱、上傳這張照片。</li>
+          <li>在尺上<b>點兩個刻度</b>，填這一段實際是幾公分。段越長越準：兩端各點歪 1 個像素，20 cm 的段只差約 0.2%，1 cm 的段會差好幾 %。</li>
+          <li><b>多量幾段</b>。頁面會算出每一段的 px/cm 和它們相差多少；相差超過 2% 會提醒。</li>
+          <li>到「單株」的 <b>④ 比較與匯出</b>，在「比例尺」選這個校正檔。指標會多出 cm、cm² 的選項，Excel 也會多出 <code>_cm</code>、<code>_cm2</code> 欄位。</li>
+        </ol>
+        <ul className="dots">
+          <li><b>怎麼算</b>：比例尺 = 各段像素數的總和 ÷ 各段實際長度的總和。長度(cm) = 像素 ÷ px/cm；面積(cm²) = 像素數 ÷ (px/cm)²。</li>
+          <li><b>只在尺的那個平面準確</b>：葉片長高、離鏡頭更近，就會被量得偏大。相機離尺 D cm、葉片高出 h cm 時，長度放大 D ÷ (D − h) 倍（例如 D = 50、h = 5：長度 +11%，面積 +23%）。在校正檔填相機距離，頁面會列出估計值。</li>
+          <li><b>照片不能縮放過</b>：校正照片和植物照片的每個像素要代表同樣大小。切出來的單株小圖只要沒有縮放就可以用同一個比例尺。</li>
+          <li><b>實驗會記住套用時的數值</b>：之後校正檔重新量或刪除，已套用的實驗不會自動改變；④ 會提醒，由你決定要不要改用新的。</li>
+          <li>也可以不拍尺，在 ④ 選「手動輸入數值」直接填 px/cm。</li>
+        </ul>
+      </section>
+
+      <section className="card" id="g-excel">
+        <h2>8 · Excel 各分頁</h2>
+        <ul className="dots">
+          <li><code>README</code>：統計限制、單位、未納入的照片數。</li>
+          <li><code>per_plant</code>：每株一列（照片路徑、條件、所有數值、<code>area_is_lower_bound</code> 是否超出畫面、人工修改次數）。</li>
+          <li><code>per_condition</code>：每個條件 × 每個數值的 n、平均、SD、SE、CV、和對照差幾 %、Dunnett p 與信賴區間。</li>
+          <li><code>omnibus_tests</code>：每個數值的 ANOVA 表（SS、df、MS、F、p、η²）、Levene、Shapiro–Wilk、Kruskal–Wallis。</li>
+          <li><code>tukey_pairs</code>：每個數值、每兩個條件的 Tukey HSD（平均差、校正後 p、95% 信賴區間）；<code>per_condition</code> 的 <code>letters</code> 是分群字母。</li>
+          <li><code>how_measured</code>：每個數值怎麼量（就是第 5 節）。<code>segmentation</code>：電腦怎麼找植株、黃框規則、參數。</li>
+          <li><code>parameters</code>、<code>image_parameters</code>：實驗設定、軟體版本、每張照片實際用的參數。</li>
+          <li><code>manual_edits</code>：每一次人工點擊與修改。<code>skipped</code>：沒納入分析的照片與原因。</li>
+        </ul>
+      </section>
+
+      <section className="card" id="g-library">
+        <h2>9 · 影像資料庫與自動標記</h2>
+        <p><b>① 照片來源 → 實驗室資料庫</b> 可以看存在 4070 主機上的單株彩色影像（萵苣兩批、12 種光照、每兩天拍一次；存 Color.png；來源沒有 Color.png 的 1,473 筆改存合成影像）。選批次、日期、光照 → 點縮圖看原圖 → 按 <b>匯入並自動標記</b>，照片會複製進實驗、自動圈選並標好條件。</p>
+        <ul className="dots">
+          <li><b>條件怎麼命名</b>：實驗裡只有一個日期 → <code>A-1</code>；有好幾個日期 → <code>0608 A-1</code>；有好幾個批次 → <code>R1 0608 A-1</code>。可以在「③ 分組 → 儀器命名」改。</li>
+          <li><b>自己上傳也一樣</b>：資料夾寫成 <code>A-1/2026-06-08_13-48-07/plant-03/</code>、<code>0608 A1/</code> 或 <code>0608_A-1/</code> 都讀得懂。</li>
+          <li><b>一批一批比</b>：在「④ 比較」用快速選擇，一次只看某一天、某一種光照或某一批。</li>
+          <li><b>合成影像</b>（縮圖有紫色「合成」標記）：來源沒有 Color.png 的紀錄，用學生的遮罩加 L630、L540、L450 三個波段合成。形狀指標可以照常用；顏色是近似值，<b>色相不要和儀器影像互比</b>。Excel 的 <code>image_source</code> 欄會標明。</li>
+          <li><b>被直線切掉的遮罩</b>：有些遮罩在影像中間被一條直線切掉，會標 ✂（面積是低估值）。</li>
+        </ul>
+      </section>
+
+      <section className="card" id="g-tray">
+        <h2>10 · 整盤模式</h2>
+        <p>一張照片裡有很多株（例如一整盤阿拉伯芥）。用顏色閾值（LAB a 通道）找綠色植株，滑桿可調閾值、最小面積、合併距離；碰到照片邊緣的植株會標示。每株的數值定義和第 5 節相同（不含不相連塊數）。整盤模式不存檔，每次分析一張。</p>
+      </section>
+
+      <section className="card" id="g-frames">
+        <h2>11 · 整張切株：從原始照片切出每一株</h2>
+        <p>儀器自己輸出的單株影像是照<b>固定格子</b>切的：葉片跨過格線就被切掉，隔壁株伸進來的葉子又留在格子裡。<b>① 照片來源 → 整張照片</b> 改從原始的整張照片（一張 4 或 6 株）切，每一株保留所有和它相連的葉片。切出的影像是<b>原尺寸</b>（外接方框加 30 px 透明邊，不縮放），所以設定比例尺後可以直接換成 cm、cm²。</p>
+        <ol className="howto">
+          <li><b>a 上傳整張照片</b>：把整張照片的資料夾拖進去。檔名有拍攝時間（<code>2026-06-26_12-41-00__Color.png</code>）而且實驗室資料庫裡有這個時間 → 批次、光照、株號自動填好；沒有就在 b 的「設定」自己填。</li>
+          <li><b>b 逐張檢查分株</b>：每株一個顏色。分得對 → 按「分得對，切出，下一張」。葉片歸錯株 → 用「中心點」工具選那一株，點那片葉子。兩株疊在一起分不開 → 用「手動圈選」工具把該歸給某一株的範圍圈起來。株數不對 → 在「設定」填株數後按「重新自動找中心點」。</li>
+          <li><b>c 切出與下載</b>：切出的植株已經在實驗裡，按「下一步」接著做 ② 檢查圈選、③ 分組、④ 比較；也可以按「下載切好的影像」拿到 ZIP（每株一個原尺寸的透明背景 PNG、<code>manifest.csv</code>、<code>README.txt</code>）。</li>
+        </ol>
+        <p><b>快速看過、一鍵切出其餘</b>：b 的「總覽」每張照片一張小圖。有問題的按「🚩 先不切」，再按「一鍵切出其餘」；標了 🚩 的不會切，之後點開來調整，調好切出後 🚩 自動拿掉。</p>
+        <p><b>植物排列與編號</b>：b 上方可以設定整個實驗「每張幾株」和「編號順序」（8 種：橫排或直排、每排的方向、排與排的方向），按「套用」會改所有還沒切的照片，之後上傳的也照這個。某一張不一樣 → 打開那張，在「設定」另外選；盆子交錯擺放、哪一種都不合 → 用「點選順序編號」，照你要的順序一株一株點。</p>
+        <p><b>做錯了想回上一步</b>：b 的右上有「↶ 復原上一步」（Ctrl+Z／⌘Z）。畫到一半的圈選退一個角；否則回到上一次更動中心點或手動圈選之前，可以連按。只記得打開這張照片之後的動作，「切出」不能用它復原。</p>
+        <p><b>真的切不開怎麼辦？</b>由輕到重：（1）多放一個中心點；（2）手動圈選，分界由你畫，蓋過電腦的結果；（3）照片上根本看不出哪片葉子是誰的 → 兩株都照樣切出，它們會標「⇄ 相接」，在「單株分析」② 把不可信的那幾株按「排除這張」，不讓它們進統計；或是用「× 不是植株」把重疊的那一塊兩邊都不算（兩株的面積都是低估值）。哪一種都會記錄在 Excel 的 <code>frames</code> 分頁。</p>
+        <table className="mini"><tbody>
+          {Object.entries(meta?.frame_formulas ?? {}).map(([k, v]) => <tr key={k}><td style={{ textAlign: 'left', whiteSpace: 'nowrap' }}><code>{k}</code></td><td style={{ textAlign: 'left' }}>{v}</td></tr>)}
+        </tbody></table>
+        <ul className="dots">
+          <li><b>相接的植株（⇄）</b>：兩株的葉片接在一起或疊在一起時，照片看不出重疊的地方是誰的。分界是「沿著葉片走到哪個中心點比較近」估計出來的，兩株的面積一邊多算、一邊少算。這些植株切出後會標「待確認」。</li>
+          <li><b>超出照片（✂）</b>：葉片伸出照片邊緣的植株，面積是低估值，Excel 會標 <code>area_is_lower_bound</code>。</li>
+          <li><b>顏色閾值</b>：只算綠色像素（LAB a ≤ 120，可在頁面上調）。很白的葉柄和很暗的陰影可能沒算進去；小苗的照片特別暗時，把閾值調高到 122–124 再按「重新自動找中心點」；和儀器輸出的遮罩不完全一樣，兩種來源的數值不要混在同一個比較裡。</li>
+          <li><b>重新切出</b>會取代這張照片之前切出的植株，它們在「單株」的確認和分組標記要重做。</li>
+          <li>Excel 的 <code>frames</code> 分頁記錄每張照片的中心點、參數、相接的植株；<code>per_plant</code> 的 <code>frame_file</code>、<code>frame_bbox</code> 記錄每株是從哪張照片的哪個位置切的。</li>
+        </ul>
+      </section>
+    </div>
+  )
+}

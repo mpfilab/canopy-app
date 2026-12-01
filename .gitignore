@@ -1,0 +1,24 @@
+# experiments, photos and results: shared through Synology Drive, never through git
+/data/
+/logs/
+# rebuilt with `npm ci`
+node_modules/
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/
+# local environments and editor files
+.venv/
+venv/
+.DS_Store
+*.swp
+# packed releases (built by packaging/build_bundle.py)
+*.tgz
+# lab-only notes (host addresses)
+/LAB_ACCESS.md
+# crops of a published figure: lab server only (two tests skip without them)
+/backend/tests/fixtures/single_colour_panel_b.png
+/backend/tests/fixtures/tray_panel_d.png
+# screenshots of the lab's data and the internal work log: lab server only
+/docs/
+/DEVLOG.md

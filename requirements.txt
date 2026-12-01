@@ -1,0 +1,19 @@
+# Canopy app — the versions the lab server (mpfi-linux1, Python 3.11) runs. Keep them identical everywhere:
+# numbers from a laptop and from the server are compared with each other.
+# Install:  uv pip install -r requirements.txt -c requirements.lock.txt
+fastapi==0.163.1
+uvicorn==0.54.0
+python-multipart==0.0.34
+pydantic==2.14.3
+numpy==2.4.6
+opencv-python==4.11.0.86
+scipy==1.15.3
+pandas==3.1.1
+scikit-image==0.26.0
+scikit-learn==1.9.1
+plantcv==4.11.3
+pillow==13.0.0
+openpyxl==3.1.5
+# self-check (backend/tests)
+pytest==9.2.0
+httpx==0.28.1

@@ -1,0 +1,387 @@
+<title>Canopy 徒長分析</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
+<style>
+  /* Layout: one narrow column like an installer window: name, one status block with one main button, then facts and the log. */
+  :root {
+    --bg: #f1f4ef; --surface: #ffffff; --ink: #1b241e; --muted: #5a685f; --line: #d3dbd2;
+    --accent: #1d7548; --accent-ink: #ffffff; --accent-soft: #e2efe6;
+    --warn: #8a5200; --warn-soft: #f6ecd9; --bad: #a8261d; --bad-soft: #f7e3e0;
+    --log-bg: #18201a; --log-fg: #d5e0d6;
+    --display: "Space Grotesk", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+    --body: "Inter", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #111612; --surface: #19201b; --ink: #e4ebe5; --muted: #9aa99f; --line: #2b362e;
+      --accent: #58c088; --accent-ink: #0b130e; --accent-soft: #1d2f24;
+      --warn: #e2b062; --warn-soft: #2e2617; --bad: #f09088; --bad-soft: #33201e;
+      --log-bg: #0c110d; --log-fg: #cbd8cd; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #111612; --surface: #19201b; --ink: #e4ebe5; --muted: #9aa99f; --line: #2b362e;
+    --accent: #58c088; --accent-ink: #0b130e; --accent-soft: #1d2f24;
+    --warn: #e2b062; --warn-soft: #2e2617; --bad: #f09088; --bad-soft: #33201e;
+    --log-bg: #0c110d; --log-fg: #cbd8cd; color-scheme: dark;
+  }
+  html, body { height: 100%; }
+  body { background: var(--bg); color: var(--ink); font: 15px/1.6 var(--body); }
+  .wrap { max-width: 680px; margin: 0 auto; padding-block: 28px 40px;
+          padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+          display: flex; flex-direction: column; gap: 18px; }
+  header { display: flex; align-items: center; gap: 14px; }
+  header canvas { width: 52px; height: 52px; border-radius: 12px; flex: none; }
+  h1 { font: 600 22px/1.2 var(--display); margin: 0; text-wrap: balance; }
+  .sub { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+  .state { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .state h2 { font: 600 18px/1.3 var(--display); margin: 0; }
+  .pill { font-size: 12px; font-weight: 600; letter-spacing: .02em; padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+  .pill.warn { background: var(--warn-soft); color: var(--warn); }
+  .pill.bad { background: var(--bad-soft); color: var(--bad); }
+  .pill.idle { background: var(--bg); color: var(--muted); }
+  p { margin: 0; }
+  .lead { color: var(--ink); }
+  .note { color: var(--muted); font-size: 13.5px; }
+  ul.plain { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 13.5px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button, a.btn { font: 600 14px/1 var(--body); border-radius: 8px; padding: 11px 16px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  button.primary, a.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button:hover:not(:disabled), a.btn:hover { filter: brightness(1.06); }
+  button:disabled { opacity: .5; cursor: default; }
+  button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .bar { height: 6px; background: var(--bg); border-radius: 3px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+  @media (prefers-reduced-motion: reduce) { .bar > i { transition: none; } }
+  .url { font: 500 15px/1.4 var(--mono); color: var(--accent); word-break: break-all; }
+  dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; font-size: 13.5px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  details { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  summary { cursor: pointer; padding: 10px 16px; font-weight: 600; font-size: 13.5px; color: var(--muted); }
+  pre { margin: 0; padding: 12px 16px; background: var(--log-bg); color: var(--log-fg); font: 12px/1.5 var(--mono); max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 0 0 9px 9px; }
+  .msg { border-radius: 8px; padding: 10px 12px; font-size: 13.5px; }
+  .msg.bad { background: var(--bad-soft); color: var(--bad); }
+  .msg.ok { background: var(--accent-soft); color: var(--accent); }
+  .msg.warn { background: var(--warn-soft); color: var(--warn); }
+</style>
+
+<div class="wrap">
+  <header>
+    <canvas id="icon" width="256" height="256" aria-hidden="true"></canvas>
+    <div>
+      <h1>Canopy 徒長分析</h1>
+      <p class="sub" id="subtitle">冠層影像量測：切株、量測、比較、統計。在這台電腦上執行，照片不會離開這台電腦。</p>
+    </div>
+  </header>
+
+  <section class="panel" id="panel" aria-live="polite">
+    <div class="state"><h2 id="title">正在檢查…</h2><span class="pill idle" id="pill">請稍候</span></div>
+    <p class="lead" id="lead"></p>
+    <ul class="plain" id="list" hidden></ul>
+    <div class="bar" id="bar" hidden><i id="barfill"></i></div>
+    <p class="url" id="url" hidden></p>
+    <div class="msg" id="msg" hidden></div>
+    <div class="row" id="actions"></div>
+    <p class="note" id="note" hidden></p>
+  </section>
+
+  <section class="panel" id="facts" hidden>
+    <dl id="factlist"></dl>
+    <div class="row" id="tools"></div>
+    <div class="msg" id="checkmsg" hidden></div>
+  </section>
+
+  <details id="logbox" hidden>
+    <summary>執行紀錄</summary>
+    <pre id="log"></pre>
+  </details>
+</div>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const APP_DIR = "CanopyApp";
+const S = { desktop: null, meta: null, home: "", base: "", installed: null, child: null, url: "", busy: false, platform: "", stopping: false };
+
+// ---------- icon: a rosette seen from above with its convex hull, the thing the app measures ----------
+function drawIcon() {
+  const c = $("icon"), g = c.getContext("2d"), R = 128;
+  g.fillStyle = "#17603b"; g.fillRect(0, 0, 256, 256);
+  const leaves = [[0, 84, 30], [52, 70, 27], [104, 88, 31], [158, 66, 26], [208, 82, 29], [262, 72, 27], [312, 86, 30]];
+  const tips = [];
+  for (const [deg, len, wid] of leaves) {
+    const a = deg * Math.PI / 180;
+    g.save(); g.translate(R, R); g.rotate(a);
+    g.fillStyle = "#8fd9a4"; g.beginPath(); g.ellipse(len * 0.56, 0, len * 0.56, wid, 0, 0, 2 * Math.PI); g.fill();
+    g.strokeStyle = "#17603b"; g.lineWidth = 3; g.beginPath(); g.moveTo(6, 0); g.lineTo(len * 0.95, 0); g.stroke();
+    g.restore();
+    tips.push([R + Math.cos(a) * len * 1.16, R + Math.sin(a) * len * 1.16]);
+  }
+  g.fillStyle = "#d8f3dc"; g.beginPath(); g.arc(R, R, 13, 0, 2 * Math.PI); g.fill();
+  g.strokeStyle = "#ffffff"; g.lineWidth = 5; g.setLineDash([12, 9]); g.beginPath();
+  tips.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.stroke();
+  return c.toDataURL("image/png");
+}
+
+// ---------- small view helpers ----------
+function log(text) {
+  const el = $("log");
+  el.textContent = (el.textContent + text).split("\n").slice(-500).join("\n");
+  el.scrollTop = el.scrollHeight;
+  $("logbox").hidden = false;
+}
+function button(label, onClick, primary) {
+  const b = document.createElement("button");
+  b.textContent = label; b.type = "button"; if (primary) b.className = "primary";
+  b.addEventListener("click", onClick);
+  return b;
+}
+function view({ title, pill, tone = "", lead = "", list = null, actions = [], note = "", url = "", bar = null, msg = null }) {
+  $("title").textContent = title;
+  $("pill").textContent = pill; $("pill").className = "pill " + tone;
+  $("lead").textContent = lead; $("lead").hidden = !lead;
+  $("list").hidden = !list; $("list").replaceChildren(...(list || []).map((t) => { const li = document.createElement("li"); li.textContent = t; return li; }));
+  $("bar").hidden = bar === null; if (bar !== null) $("barfill").style.width = Math.round(bar * 100) + "%";
+  $("url").hidden = !url; $("url").textContent = url;
+  $("msg").hidden = !msg; if (msg) { $("msg").textContent = msg.text; $("msg").className = "msg " + msg.tone; }
+  $("actions").replaceChildren(...actions);
+  $("note").hidden = !note; $("note").textContent = note;
+}
+function facts() {
+  const i = S.installed, rows = [];
+  if (i) {
+    rows.push(["已安裝版本", "v" + i.version + "（" + (i.installed_at || "").replace("T", " ") + "）"]);
+    const v = i.versions || {};
+    rows.push(["分析套件", `Python ${v.python} · PlantCV ${v.plantcv} · OpenCV ${v.opencv} · NumPy ${v.numpy} · SciPy ${v.scipy}`]);
+    if (i.pins === "direct") rows.push(["注意", "輔助套件的版本和實驗室主機不完全相同（主要分析套件相同）"]);
+  }
+  if (S.meta) rows.push(["這一頁提供的版本", "v" + S.meta.version + "（" + (S.meta.built || "").replace("T", " ") + "）"]);
+  if (S.base) rows.push(["位置", S.base], ["照片與實驗資料", S.base + "/data"]);
+  $("factlist").replaceChildren(...rows.flatMap(([k, v]) => { const dt = document.createElement("dt"), dd = document.createElement("dd"); dt.textContent = k; dd.textContent = v; return [dt, dd]; }));
+  const tools = [];
+  if (i && !S.busy) {
+    tools.push(button("開啟資料夾", () => S.desktop.shell.showItemInFolder(S.base + "/data").catch((e) => log("\n無法開啟資料夾：" + e.message + "\n"))));
+    if (!S.child) tools.push(button("自我檢查", selfCheck), button("重新安裝", () => install("重新安裝")));
+  }
+  $("tools").replaceChildren(...tools);
+  $("facts").hidden = rows.length === 0;
+}
+
+// ---------- running commands ----------
+function runShell(script, onLine) {
+  return new Promise((resolve, reject) => {
+    let buf = "";
+    const feed = (chunk) => {
+      log(chunk); buf += chunk;
+      const lines = buf.split("\n"); buf = lines.pop();
+      lines.forEach((l) => onLine && onLine(l));
+    };
+    const c = S.desktop.childProcess.spawn("/bin/sh", ["-c", script]);
+    c.stdout.on("data", feed); c.stderr.on("data", feed);
+    c.on("error", reject);
+    c.on("exit", (code) => { if (buf && onLine) onLine(buf); resolve(code); });
+  });
+}
+const shq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+
+// ---------- states ----------
+async function refresh() {
+  S.home = await S.desktop.os.homedir();
+  S.base = S.home.replace(/\/$/, "") + "/" + APP_DIR;
+  S.installed = await S.desktop.fs.readFile(S.base + "/installed.json", "utf8").then(JSON.parse).catch(() => null);
+  showIdle();
+}
+function showIdle(msg = null) {
+  S.busy = false;
+  const m = S.meta, i = S.installed;
+  if (!i) {
+    view({
+      title: "還沒安裝", pill: "未安裝", tone: "idle",
+      lead: "按「安裝」後會做下面這些事。全部放在你的家目錄的 CanopyApp 資料夾，不改動其他地方。",
+      list: ["下載安裝工具 uv（來源 astral.sh）", "下載 Python 3.11 和分析套件（來源 PyPI，約 1 GB，需要幾分鐘）",
+             `放入分析程式 v${m ? m.version : "?"}（${m ? (m.size / 1e6).toFixed(1) : "?"} MB）`, "要移除時，刪除 CanopyApp 資料夾即可"],
+      actions: [button("安裝", () => install("安裝"), true)], msg,
+    });
+  } else if (m && i.bundle_sha256 !== m.sha256) {
+    view({
+      title: "有新版可以更新", pill: `v${i.version} → v${m.version}`, tone: "warn",
+      lead: "更新只換程式，你的照片和實驗資料不會被動到。套件版本沒變時不會重新下載。",
+      actions: [button("更新", () => install("更新"), true), button("先用目前的版本", start)], msg,
+    });
+  } else {
+    view({
+      title: "可以開始使用", pill: "已安裝 v" + i.version, tone: "",
+      lead: "按「啟動」後，分析介面會在瀏覽器開啟。",
+      actions: [button("啟動", start, true)], msg,
+      note: "使用期間請保持這個視窗開著：關掉視窗，分析程式也會跟著結束。",
+    });
+  }
+  facts();
+}
+
+async function install(verb) {
+  if (S.busy) return;
+  S.busy = true; facts(); $("checkmsg").hidden = true;
+  const total = 6;
+  const progress = (n, text) => view({ title: verb + "中…", pill: `步驟 ${n}/${total}`, tone: "warn", lead: text, bar: n / (total + 0.5), note: "請保持這個視窗開著。" });
+  try {
+    progress(1, "取得程式檔案");
+    const b = await (await fetch("bundle.json")).json();
+    if (!/^[0-9a-f]{64}$/.test(b.sha256)) throw new Error("程式檔案的資訊不正確");
+    const tgz = S.base + "/tools/bundle.tgz";
+    await S.desktop.fs.mkdir(S.base + "/tools", { recursive: true });
+    await S.desktop.fs.writeFile(tgz, b.parts[0], "base64");
+    for (let k = 1; k < b.parts.length; k++) await S.desktop.fs.appendFile(tgz, b.parts[k], "base64");
+    log(`wrote ${tgz} (${b.size} bytes, ${b.parts.length} pieces)\n`);
+    const B = shq(S.base);
+    const script = `set -e; PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"; B=${B}
+got=$( (shasum -a 256 "$B/tools/bundle.tgz" 2>/dev/null || sha256sum "$B/tools/bundle.tgz") | cut -d' ' -f1)
+[ "$got" = "${b.sha256}" ] || { echo "@@FAIL 程式檔案寫入後不完整，請再試一次"; exit 1; }
+rm -rf "$B/app.new"; mkdir -p "$B/app.new"; tar -xzf "$B/tools/bundle.tgz" -C "$B/app.new"
+CANOPY_BUNDLE_SHA=${b.sha256} sh "$B/app.new/packaging/install_unix.sh" "$B"`;
+    let failed = "", done = false;
+    const code = await runShell(script, (line) => {
+      let m;
+      if ((m = line.match(/^@@STEP (\d+)\/(\d+) (.*)$/))) progress(1 + Number(m[1]), m[3]);
+      else if ((m = line.match(/^@@FAIL (.*)$/))) failed = m[1];
+      else if (line.startsWith("@@DONE")) done = true;
+    });
+    if (!done) throw new Error(failed || `安裝程序中途停止（代碼 ${code}）。詳細內容在下方的執行紀錄。`);
+    await refresh();
+    showIdle({ tone: "ok", text: verb + "完成。" });
+  } catch (e) {
+    S.busy = false;
+    S.installed = await S.desktop.fs.readFile(S.base + "/installed.json", "utf8").then(JSON.parse).catch(() => null);
+    showIdle({ tone: "bad", text: verb + "沒有完成：" + e.message });
+    $("logbox").open = true;
+  }
+}
+
+function start() {
+  if (S.busy || S.child) return;
+  S.busy = true; S.url = ""; S.stopping = false; $("checkmsg").hidden = true;
+  view({ title: "啟動中…", pill: "請稍候", tone: "warn", lead: "正在載入分析套件。第一次啟動會比較久（最多約一分鐘）。", bar: 0.5 });
+  let buf = "", tail = "";
+  const c = S.desktop.childProcess.spawn(S.base + "/venv/bin/python", [S.base + "/app/launch.py", "--data", S.base + "/data", "--port", "8710"]);
+  S.child = c;
+  facts();
+  const feed = (chunk) => {
+    log(chunk); buf += chunk; tail = (tail + chunk).slice(-600);
+    const m = buf.match(/CANOPY_URL=(http:\/\/127\.0\.0\.1:\d+)/);
+    if (m && !S.url) { S.url = m[1]; showRunning(); openBrowser(); }
+  };
+  c.stdout.on("data", feed); c.stderr.on("data", feed);
+  c.on("error", (e) => { S.child = null; showIdle({ tone: "bad", text: "無法啟動：" + e.message }); });
+  c.on("exit", (code) => {
+    const was = S.url; S.child = null; S.url = "";
+    if (S.stopping) showIdle({ tone: "ok", text: "已停止。" });
+    else showIdle({ tone: "bad", text: (was ? "分析程式意外結束" : "分析程式沒有啟動成功") + `（代碼 ${code}）。` + (tail.trim() ? " 最後的訊息：" + tail.trim().split("\n").slice(-2).join(" / ") : "") });
+  });
+}
+function showRunning() {
+  S.busy = false;
+  const link = document.createElement("a");
+  link.className = "btn primary"; link.href = S.url; link.target = "_blank"; link.rel = "noopener"; link.textContent = "在瀏覽器開啟";
+  view({
+    title: "執行中", pill: "只有這台電腦連得到", tone: "",
+    lead: "分析介面的網址：", url: S.url,
+    actions: [link, button("停止", stop)],
+    note: "使用期間請保持這個視窗開著：關掉視窗，分析程式也會跟著結束。照片和結果存在 CanopyApp/data。",
+  });
+  facts();
+}
+function openBrowser() {
+  if (S.platform === "darwin") S.desktop.childProcess.exec("open " + shq(S.url)).catch(() => {});
+}
+function stop() {
+  if (!S.child) return;
+  S.stopping = true;
+  S.child.kill().catch((e) => log("\n停止失敗：" + e.message + "\n"));
+}
+
+async function selfCheck() {
+  if (S.busy || S.child) return;
+  S.busy = true; facts();
+  const box = $("checkmsg");
+  box.hidden = false; box.className = "msg warn"; box.textContent = "自我檢查中…（約一分鐘）";
+  try {
+    let last = "";
+    const B = shq(S.base);
+    await runShell(`cd ${B}/app/backend && PYTHONUTF8=1 ${B}/venv/bin/python -m pytest tests -q -p no:cacheprovider 2>&1 | tail -n 12`, (l) => { if (/passed|failed|error/i.test(l)) last = l; });
+    const num = (re) => Number((last.match(re) || [])[1] || 0);
+    const passed = num(/(\d+) passed/), failed = num(/(\d+) failed/) + num(/(\d+) error/), skipped = num(/(\d+) skipped/);
+    if (passed && !failed) { box.className = "msg ok"; box.textContent = `${passed} 項檢查全部通過` + (skipped ? `（${skipped} 項需要實驗室資料庫，這台電腦沒有，已略過）` : "") + "。這些檢查和實驗室主機上跑的是同一組。"; }
+    else { box.className = "msg bad"; box.textContent = `自我檢查沒有通過（通過 ${passed}、失敗 ${failed}）。請把下方的執行紀錄交給負責維護的人。`; $("logbox").open = true; }
+  } catch (e) {
+    box.className = "msg bad"; box.textContent = "自我檢查無法執行：" + e.message;
+  }
+  S.busy = false; facts();
+}
+
+async function askPermission(tries = 1) {
+  const d = S.desktop;
+  let st = "unavailable";
+  for (let k = 0; k < tries; k++) {                        // "unavailable" can also mean Claude is still signing in: look again for a few seconds
+    st = await d.permissions.state("full-access").catch(() => "unavailable");
+    if (st !== "unavailable") break;
+    if (k < tries - 1) await new Promise((ok) => setTimeout(ok, 1500));
+  }
+  if (st === "granted") return refresh();
+  if (st === "prompt") {
+    return view({
+      title: "需要你的允許", pill: "尚未允許", tone: "warn",
+      lead: "這個 app 要在這台電腦上安裝並執行分析程式，所以需要「完整存取」。它只會讀寫家目錄裡的 CanopyApp 資料夾。",
+      actions: [button("允許並繼續", async () => { const r = await d.permissions.request(["full-access"]).catch(() => ({})); r["full-access"] === "granted" ? refresh() : askPermission(); }, true)],
+    });
+  }
+  if (st === "denied") {
+    return view({
+      title: "尚未允許存取這台電腦", pill: "已拒絕", tone: "bad",
+      lead: "沒有「完整存取」就無法安裝或啟動分析程式。可以在權限設定裡重新打開。",
+      actions: [button("開啟權限設定", async () => { await d.permissions.manage().catch(() => {}); askPermission(); }, true)],
+    });
+  }
+  view({
+    title: "這一份無法取得完整存取", pill: "無法使用", tone: "bad",
+    lead: "可能的原因：",
+    list: ["這份 artifact 不是用你自己的帳號（或你的組織）發布的", "你的組織把「完整存取」關掉了，需要擁有者打開", "Claude 還在登入中：等幾秒後按「再檢查一次」"],
+    actions: [button("再檢查一次", () => askPermission(), true)],
+  });
+}
+
+async function boot() {
+  const icon = drawIcon();
+  S.meta = await fetch("version.json").then((r) => r.json()).catch(() => null);
+  let d = null;
+  try { d = await (window.claude && window.claude.use ? window.claude.use("desktop") : null); } catch { d = null; }
+  S.desktop = d;
+  if (!d || !d.fs) {
+    const st = d && d.install ? await d.install.state().catch(() => "unavailable") : "unavailable";
+    const steps = ["在 Mac 的 Claude 桌面版開啟這一頁", "從 Share 選單選「Install as app」" + (st === "available" ? "，或按下方的按鈕" : ""), "打開裝好的 Canopy app，按「安裝」，再按「啟動」"];
+    if (st === "available") {
+      view({ title: "把這一頁裝成 app", pill: "尚未安裝成 app", tone: "idle", lead: "這一頁是安裝器兼啟動器，要裝成 app 之後才能在這台電腦上安裝和執行分析程式。", list: steps,
+             actions: [button("Install as app", () => d.install.request().catch((e) => log("\n" + e.message + "\n")), true)] });
+    } else if (st === "installed") {
+      view({ title: "這台電腦已經裝好 app", pill: "已安裝成 app", lead: "請從 Launchpad 或 Dock 打開「Canopy 徒長分析」。" });
+    } else {
+      view({ title: "要在 Claude 桌面版裡安裝", pill: "這裡無法執行", tone: "idle", lead: "這一頁是安裝器兼啟動器，只有裝成 app 之後才能運作。", list: steps });
+    }
+    facts();
+    return;
+  }
+  d.app.dock.setIcon(icon).catch(() => {});
+  // set the window size once: setOptions reloads the page when the saved options differ, so skip it when they already match
+  const want = { width: 760, height: 760, minWidth: 460, minHeight: 520 };
+  d.window.getOptions().then(({ options }) => (Object.keys(want).every((k) => options && options[k] === want[k]) ? null : d.window.setOptions(want))).catch(() => {});
+  S.platform = await d.os.platform().catch(() => "");
+  if (S.platform === "win32") {
+    view({ title: "Windows 版還沒做好", pill: "尚未支援", tone: "warn", lead: "目前只有 Mac 版。Windows 版完成後，這個 app 會自動拿到。" });
+    return;
+  }
+  await askPermission(4);
+}
+boot().catch((e) => view({ title: "發生錯誤", pill: "錯誤", tone: "bad", lead: String(e && e.message || e) }));
+</script>
