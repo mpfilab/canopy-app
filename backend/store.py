@@ -110,7 +110,7 @@ def update_exp(eid, **kw):
         e = load_exp(eid)
         if kw.get("label_scheme") in ("auto", *naming.SCHEMES):
             e["label_scheme"] = kw["label_scheme"]
-        for k in ("name", "notes", "control"):
+        for k in ("name", "notes", "control", "control_light"):
             if k in kw and kw[k] is not None:
                 e[k] = kw[k] if kw[k] != "" else None
         if kw.get("defaults"):

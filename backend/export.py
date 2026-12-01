@@ -12,7 +12,7 @@ from seg_single import FORMULAS_SINGLE, FLAG_DOCS, SEG_STEPS
 from seg_frame import FORMULAS_FRAME
 import frames
 
-APP_VERSION = "0.13.0"
+APP_VERSION = "0.14.0"
 
 
 def versions():
@@ -81,6 +81,37 @@ def per_plant_frame(eid, exp, recs):
                          area_is_lower_bound=bool(r.get("cut_included")),
                          n_manual_edits=len(r.get("edits", [])), source=r.get("source"), **t))
     return pd.DataFrame(rows)
+
+
+def by_date_tables(pp, traits):
+    """(per_treatment_date, per_plant_change) from the per-plant table: mean per batch + treatment + date, and the
+    change of every plant between its first and last date. Empty lists when the plants carry no treatment / date."""
+    if not len(pp) or "light" not in pp or "date" not in pp:
+        return [], []
+    d = pp[pp["light"].notna() & pp["date"].notna()].copy()
+    if not len(d):
+        return [], []
+    d["batch"] = d["batch"].fillna("")
+    by_date, change = [], []
+    for (b, l, day), g in d.groupby(["batch", "light", "date"], sort=True):
+        for tr in traits:
+            v = g[tr].dropna()
+            if len(v):
+                by_date.append(dict(batch=b or None, light=l, date=day, trait=tr, n=len(v), mean=float(v.mean()),
+                                    sd=float(v.std(ddof=1)) if len(v) > 1 else None))
+    numbered = d[d["plant_no"].notna()]
+    for (b, l, k), g in numbered.groupby(["batch", "light", "plant_no"], sort=True):
+        if g["date"].duplicated().any() or g["date"].nunique() < 2:      # a number used twice on one date cannot be followed
+            continue
+        g = g.sort_values("date")
+        first, last = g.iloc[0], g.iloc[-1]
+        for tr in traits:
+            a, z = first[tr], last[tr]
+            if pd.notna(a) and pd.notna(z):
+                change.append(dict(batch=b or None, light=l, plant_no=int(k), trait=tr, first_date=first["date"], last_date=last["date"],
+                                   n_dates=int(g["date"].nunique()), first=float(a), last=float(z), change=float(z - a),
+                                   change_pct=float(100 * (z - a) / a) if a else None))
+    return by_date, change
 
 
 def evaluate(eid, conditions=None, control=None, trait="solidity", include_unreviewed=True):
@@ -166,6 +197,9 @@ def export_xlsx(eid, conditions=None, control=None, include_unreviewed=True):
         dict(item="reviewed", text="有黃框旗標的照片是否已有人確認過 / whether a flagged image was checked by a person"),
         dict(item="image_source = frame_cut", text="從整張原始照片切出的植株（原尺寸，不縮放）：每張照片的中心點、參數、相接的植株見 frames 分頁；"
                                                    "touches_plants = 和哪幾株相接（分界是估計的）；frame_bbox = 切出的影像在原始照片裡的位置 [x, y, 寬, 高]"),
+        dict(item="per_treatment_date / per_plant_change", text="有處理和日期的植株才有這兩頁。per_treatment_date：每個批次 × 處理 × 日期的 n、平均、SD（生長曲線的數字）。"
+                                                                "per_plant_change：同一個批次＋處理＋株號在第一個和最後一個日期的數值與變化量；同一天同一個株號出現兩次的不列。"
+                                                                "各日期是同一批植株的重複量測，不是獨立樣本。"),
         dict(item="skipped", text=f"{len(skipped)} 張未納入（見 skipped 分頁）"),
     ])
     buf = io.BytesIO()
@@ -173,6 +207,11 @@ def export_xlsx(eid, conditions=None, control=None, include_unreviewed=True):
         readme.to_excel(w, sheet_name="README", index=False)
         pp.to_excel(w, sheet_name="per_plant", index=False)
         pd.DataFrame(summ).to_excel(w, sheet_name="per_condition", index=False)
+        by_date, change = by_date_tables(pp, traits)
+        if by_date:                            # batch + treatment + date: the numbers behind the growth curves
+            pd.DataFrame(by_date).to_excel(w, sheet_name="per_treatment_date", index=False)
+        if change:                             # every plant followed from its first to its last date
+            pd.DataFrame(change).to_excel(w, sheet_name="per_plant_change", index=False)
         pd.DataFrame(omni).to_excel(w, sheet_name="omnibus_tests", index=False)
         if tukey:                              # every pair of conditions, every trait (Tukey HSD)
             pd.DataFrame(tukey).to_excel(w, sheet_name="tukey_pairs", index=False)

@@ -31,3 +31,8 @@ export async function filesFromDrop(dt) {
   return out
 }
 export const isImage = name => /\.(png|jpe?g|webp|tiff?|bmp)$/i.test(name)
+
+// The eight line colours of the charts over time: the dark steps of the chart palette, checked against this app's card
+// colour (lightness band, colour-blind separation of neighbours, contrast >= 3:1). Fixed order, never cycled.
+export const SERIES = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#0ca30c', '#9085e9', '#e66767']
+export const shortDate = d => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? d.slice(5) : d)

@@ -16,6 +16,8 @@ import calib
 import library
 import naming
 import frames
+import folders
+import growth
 import seg_frame
 import update
 from export import evaluate, export_xlsx, versions, APP_VERSION
@@ -92,6 +94,7 @@ class ExpPatch(BaseModel):
     px_per_mm: Optional[float] = None        # accepted from clients written before v0.6
     calibration_id: Optional[str] = None     # use a calibration profile (keeps a snapshot in the experiment)
     control: Optional[str] = None
+    control_light: Optional[str] = None      # the control treatment (same on every date); "" clears it
     defaults: Optional[dict] = None
     label_scheme: Optional[str] = None
 
@@ -430,6 +433,50 @@ def frame_layout_set(eid: str, body: FrameLayout):
         raise HTTPException(400, str(ex))
 
 
+class FolderRule(BaseModel):
+    plants_each: Optional[int] = None        # None = keep; 0 = one folder is one treatment
+    names: Optional[List[str]] = None        # treatment names in capture order (optional)
+    batch: Optional[str] = None
+    groups: Optional[dict] = None            # {folder: treatment group typed by a person}
+    folders: Optional[List[str]] = None      # only these folders (None = all)
+    only_blank: bool = False
+    keep_manual: bool = True                 # False: units arranged by hand follow the rule again
+
+
+class FolderAssign(BaseModel):
+    items: List[dict]                        # [{ids: [frame ids], light: name}]
+
+
+@app.get("/api/exps/{eid}/frames/folders")
+def frame_folders(eid: str):
+    """One row per folder and date: the treatment read from the folder name and the plants per treatment."""
+    return _404(lambda: folders.table(eid))
+
+
+@app.post("/api/exps/{eid}/frames/folders")
+def frame_folders_apply(eid: str, body: FolderRule):
+    try:
+        return _404(lambda: folders.apply_rule(eid, body.plants_each, body.names, body.batch, body.groups, body.folders, body.only_blank, body.keep_manual))
+    except (ValueError, TypeError) as ex:
+        raise HTTPException(400, str(ex))
+
+
+@app.post("/api/exps/{eid}/frames/renumber")
+def frame_renumber(eid: str):
+    try:
+        return _404(lambda: folders.renumber(eid))
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+
+
+@app.post("/api/exps/{eid}/frames/assign")
+def frame_assign(eid: str, body: FolderAssign):
+    try:
+        return _404(lambda: folders.assign(eid, body.items))
+    except (ValueError, TypeError) as ex:
+        raise HTTPException(400, str(ex))
+
+
 @app.post("/api/exps/{eid}/frames/meta")
 def frame_meta_many(eid: str, body: FrameMetaMany):
     """Batch / date / light (and, optionally, running plant numbers) for many frames at once."""
@@ -626,6 +673,14 @@ def exp_eval(eid: str, trait: str = "solidity", conditions: str = "", control: s
              include_unreviewed: bool = True):
     _404(lambda: store.load_exp(eid))
     return evaluate(eid, _conds(conditions), control or None, trait, include_unreviewed)
+
+
+@app.get("/api/exps/{eid}/growth")
+def exp_growth(eid: str, trait: str = "solidity", batch: str = "", lights: str = "", d0: str = "", d1: str = "", control: str = "",
+               include_unreviewed: bool = True):
+    """Growth curves per treatment, one line per plant, and the paired change between two dates (backend/growth.py)."""
+    e = _404(lambda: store.load_exp(eid))
+    return growth.growth(eid, trait, batch or None, _conds(lights), d0 or None, d1 or None, control or e.get("control_light"), include_unreviewed)
 
 
 @app.get("/api/exps/{eid}/export.xlsx")

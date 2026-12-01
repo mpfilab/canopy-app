@@ -46,7 +46,7 @@ export default function SingleMode({ eid, meta, refreshExps, openGuide, openScal
   const STEPS = [
     { n: 1, t: '照片來源', s: images.length ? `${images.length} 株` : '還沒有照片', done: images.length > 0 },
     { n: 2, t: '檢查圈選', s: !images.length ? '—' : nCheck ? `${nCheck} 張待確認` : '都確認了', done: images.length > 0 && !nCheck, warn: nCheck > 0 },
-    { n: 3, t: '分組', s: !images.length ? '—' : nUnassigned ? `${nUnassigned} 張未分組` : `${conditions.length} 個條件`, done: images.length > 0 && !nUnassigned, warn: images.length > 0 && nUnassigned > 0 },
+    { n: 3, t: '分組', s: !images.length ? '—' : nUnassigned ? `${nUnassigned} 張未分組` : `${conditions.length} 個條件，已分好`, done: images.length > 0 && !nUnassigned, warn: images.length > 0 && nUnassigned > 0 },
     { n: 4, t: '比較與匯出', s: exp?.control ? `對照 ${exp.control}` : '選對照組', done: false },
   ]
 
@@ -72,7 +72,7 @@ export default function SingleMode({ eid, meta, refreshExps, openGuide, openScal
           {source === 'library' && <LibraryMode eid={exp.id} expName={exp.name} onImported={reload} onDone={() => { reload(); setStep(2) }} />}
         </>}
         {step === 2 && <StepReview key={exp.id} exp={exp} images={images} meta={meta} patchImage={patchImage} reload={reload}
-          onNext={() => setStep(3)} openGuide={openGuide} setErr={setErr} startId={startId} clearStart={() => setStartId(null)} />}
+          onNext={() => setStep(nUnassigned ? 3 : 4)} openGuide={openGuide} setErr={setErr} startId={startId} clearStart={() => setStartId(null)} />}
         {step === 3 && <StepGroup exp={exp} images={images} conditions={conditions} meta={meta} reload={reload} onNext={() => setStep(4)} setErr={setErr}
           openImage={id => { setStartId(id); setStep(2) }} />}
         {step === 4 && <StepCompare exp={exp} images={images} conditions={conditions} meta={meta} patchExp={patchExp} scaleStatus={data.scale_status}

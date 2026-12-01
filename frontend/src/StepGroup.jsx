@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { api } from './lib.js'
-import { StepIntro, Tile, PlantStrip } from './ui.jsx'
+import { StepIntro, Tile, PlantStrip, Matrix } from './ui.jsx'
 import Lightbox from './Lightbox.jsx'
 
 const short = p => p.split('/').slice(-2).join('/')
@@ -29,18 +29,27 @@ export default function StepGroup({ exp, images, conditions, meta, reload, onNex
     const all = images.filter(i => i.condition === c)
     return { c, n: all.filter(i => !i.excluded).length, ex: all.filter(i => i.excluded).length, check: all.filter(i => i.status === 'check').length }
   }), [images, conditions])
+  // photos that came with batch / date / treatment (cut from whole photos, instrument folders, the database) are
+  // grouped already: this step is then only a look at the table below
+  const named = images.filter(i => !i.excluded && i.meta?.light)
+  const manyBatches = new Set(named.map(i => i.meta.batch).filter(Boolean)).size > 1
+  const cells = named.map(i => ({ row: (manyBatches && i.meta.batch ? i.meta.batch + ' ' : '') + i.meta.light, col: i.meta.date || '沒有日期', n: 1 }))
+  const allDone = images.length > 0 && !unassigned.length
   const typical = table.length ? [...table].sort((a, b) => a.n - b.n)[Math.floor(table.length / 2)].n : 0
 
   return (
     <section className="card">
-      <StepIntro title="③ 分組：每張照片屬於哪個條件 Group"
-        purpose="告訴 app 每張照片是哪個光照條件（例如 L01–L36）。同一個條件的植株會放在一起，下一步和對照組比較。"
-        steps={[
-          <>照儀器命名上傳、或從資料庫匯入的照片<b>已經自動標記好</b>，這一步只要檢查；想換標記方式（例如改成「日期＋光照」）用 <b>儀器命名</b>。</>,
-          <>其他照片選一種分組方法：照片放在「每個條件一個資料夾」就用 <b>資料夾名稱</b>；檔名裡有條件代號就用 <b>檔名</b>；都沒有就 <b>手動選照片</b>。</>,
-          <>先看 <b>預覽</b>，確認每張分到的條件對了，再按 <b>套用</b>。</>,
-          <>看下面「各條件的植株」：每個條件的張數應該差不多（例如每層架 12 株），圈選的植株也應該看起來是同一批。點縮圖可以看大圖。</>,
-        ]} />
+      {allDone && named.length > 0
+        ? <StepIntro title="③ 分組：已經自動分好，看一眼就可以"
+          purpose="這些照片的批次、日期、處理、株號在前面就有了，app 已經照它們分好組。看下面的表：每個處理每天的株數應該一樣。沒問題就按「下一步」。" />
+        : <StepIntro title="③ 分組：每張照片屬於哪個條件 Group"
+          purpose="告訴 app 每張照片是哪個處理（例如 L01–L36）。同一個條件的植株會放在一起，下一步和對照組比較。"
+          steps={[
+            <>照儀器命名上傳、從整張照片切出、或從資料庫匯入的照片<b>已經自動標記好</b>，這一步只要檢查。</>,
+            <>其他照片選一種分組方法：照片放在「每個條件一個資料夾」就用 <b>資料夾名稱</b>；檔名裡有條件代號就用 <b>檔名</b>；都沒有就 <b>手動選照片</b>。</>,
+            <>先看 <b>預覽</b>，確認每張分到的條件對了，再按 <b>套用</b>。</>,
+            <>看下面「各條件的植株」：每個條件的張數應該差不多（例如每層架 12 株）。點縮圖可以看大圖。</>,
+          ]} />}
 
       <div className="progressline">
         已分組 <b>{assigned}</b> / {active} 張 · <b>{conditions.length}</b> 個條件 ·{' '}
@@ -48,6 +57,10 @@ export default function StepGroup({ exp, images, conditions, meta, reload, onNex
         <progress value={assigned} max={active || 1} />
       </div>
 
+      {cells.length > 0 && <><h3 className="mxh">株數：處理 × 日期</h3><Matrix cells={cells} /></>}
+      {allDone && <div className="ctrl"><button onClick={onNext} disabled={!conditions.length}>下一步：比較與匯出 →</button></div>}
+      <details className="rx" open={!allDone || undefined} style={{ marginTop: 12 }}>
+        <summary>{allDone ? '要改分組方式，或手動修正某幾張' : '分組方法'}</summary>
       <div className={`methods ${nNamed ? 'four' : ''}`}>
         {nNamed > 0 && <button className={`mcard ${method === 'naming' ? 'on' : ''}`} onClick={() => setMethod('naming')}>
           <b>★ 儀器命名（自動）</b><span>{nNamed} 張的資料夾有光照代號、日期、株號，已自動標記</span></button>}
@@ -63,6 +76,8 @@ export default function StepGroup({ exp, images, conditions, meta, reload, onNex
       {method === 'folder' && <FolderMethod exp={exp} images={images} reload={reload} setErr={setErr} openLb={openLb} />}
       {method === 'filename' && <FilenameMethod exp={exp} images={images} reload={reload} setErr={setErr} openLb={openLb} />}
       {method === 'manual' && <ManualMethod exp={exp} images={images} conditions={conditions} reload={reload} setErr={setErr} />}
+
+      </details>
 
       <div className="ch2">
         <h3>各條件的植株</h3>

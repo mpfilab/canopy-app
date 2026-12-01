@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, filesFromDrop, isImage, imgUrl, num } from './lib.js'
-import { StepIntro } from './ui.jsx'
+import { StepIntro, Matrix } from './ui.jsx'
+import FolderPanel from './FolderPanel.jsx'
 
 // Frame source of an experiment (step ① of the analysis): raw photos with several plants ->
 // a upload -> b check the split frame by frame -> c cut out / download. The experiment is chosen in the app's top bar.
@@ -62,9 +63,11 @@ export default function FrameMode({ meta, openGuide, eid, onChanged, onDone }) {
       } catch (e) { setErr(e.message); break }
       if (i % 5 === 4) refreshFrames(eid)
     }
+    setProgress({ done: imgs.length, total: imgs.length, what: '照資料夾名稱分處理' })
+    try { await api(`/api/exps/${eid}/frames/folders`, { method: 'POST', body: JSON.stringify({ only_blank: true }) }) } catch (e) { setErr(e.message) }
     setProgress(null)
     const fs = await refreshFrames(eid)
-    setNote({ added, dup, bad, auto: fs.filter(f => f.meta.source?.startsWith('database')).length, total: fs.length })
+    setNote({ added, dup, bad, auto: fs.filter(f => f.meta.source?.startsWith('database')).length, named: fs.filter(f => f.meta.light).length, total: fs.length })
     setFid(f => f ?? (fs.find(needsWork) ?? fs[0])?.id ?? null)
   }
   const fromInput = e => { upload([...e.target.files].map(f => ({ file: f, path: f.webkitRelativePath || f.name }))); e.target.value = '' }
@@ -75,7 +78,7 @@ export default function FrameMode({ meta, openGuide, eid, onChanged, onDone }) {
   const held = frames.filter(f => f.hold)
   const cutAll = async () => {
     const blank = rest.filter(f => !f.meta.light).length
-    if (!window.confirm(`切出其餘 ${rest.length} 張照片並加入實驗？${held.length ? `\n標了 🚩 的 ${held.length} 張不會切，留著之後調整。` : ''}${blank ? `\n其中 ${blank} 張還沒填光照：切出的植株不會自動分組。可以先按取消，在「光照與條件」一次填好。` : ''}\n沒有看過的照片如果分錯，會直接進到實驗裡。`)) return
+    if (!window.confirm(`切出其餘 ${rest.length} 張照片並加入實驗？${held.length ? `\n標了 🚩 的 ${held.length} 張不會切，留著之後調整。` : ''}${blank ? `\n其中 ${blank} 張還沒填處理：切出的植株不會自動分組。可以先按取消，在「資料夾與處理」填好。` : ''}\n沒有看過的照片如果分錯，會直接進到實驗裡。`)) return
     for (let i = 0; i < rest.length; i++) {
       setProgress({ done: i, total: rest.length, what: '切出植株' })
       try { await api(`/api/exps/${eid}/frames/${rest[i].id}/cut`, { method: 'POST' }) }
@@ -112,14 +115,11 @@ export default function FrameMode({ meta, openGuide, eid, onChanged, onDone }) {
     for (const f of frames) { const k = f.relpath.includes('/') ? f.relpath.split('/').slice(0, -1).join('/') : ''; (g[k] = g[k] || []).push(f) }
     return Object.entries(g).sort((a, b) => a[0].localeCompare(b[0]))
   }, [frames])
+  const stamp = useMemo(() => frames.map(f => `${f.id}:${f.rev}:${f.cut ? 1 : 0}`).join(','), [frames])   // the folder table reloads when a photo changed
   const nCut = frames.reduce((s, f) => s + (f.cut?.n || 0), 0)
   const nDone = frames.filter(f => f.cut && !f.cut.stale).length
   const noLight = frames.filter(f => !f.meta.light).length
-  const byLight = useMemo(() => {
-    const g = {}
-    for (const f of frames) { const k = `${f.meta.date || '—'}｜${f.meta.light || '未填光照'}`; g[k] = g[k] || { frames: 0, cut: 0, plants: 0 }; g[k].frames++; if (f.cut && !f.cut.stale) { g[k].cut++; g[k].plants += f.cut.n } }
-    return Object.entries(g).sort((a, b) => a[0].localeCompare(b[0]))
-  }, [frames])
+  const cells = useMemo(() => frames.filter(f => f.meta.light).map(f => ({ row: f.meta.light, col: f.meta.date || '沒有日期', n: f.cut && !f.cut.stale ? f.cut.n : 0, todo: !(f.cut && !f.cut.stale) })), [frames])
   const STEPS = [
     { n: 1, t: '上傳整張照片', s: frames.length ? `${frames.length} 張` : '還沒有照片', done: frames.length > 0 },
     { n: 2, t: '逐張檢查分株', s: !frames.length ? '—' : todo.length ? `${todo.length} 張還沒切` : '都切出了', done: frames.length > 0 && !todo.length, warn: todo.length > 0 },
@@ -140,7 +140,8 @@ export default function FrameMode({ meta, openGuide, eid, onChanged, onDone }) {
           purpose="把儀器拍的原始整張照片（一張 2–6 株）放進來。上傳時電腦會同時找出每一株、放好中心點。"
           steps={[
             <>按 <b>選擇資料夾</b>（或把資料夾拖進下面的框），可以一次放好幾個資料夾。</>,
-            <>檔名有拍攝時間（<code>2026-06-26_12-41-00__Color.png</code>）而且實驗室資料庫有這個時間 → 光照和株號會自動填好。</>,
+            <><b>一個處理一個資料夾</b>最省事：資料夾名稱就是處理（<code>A-1</code>、<code>紅光</code>、<code>0610_lettuce_5A</code> 都可以），日期從檔名的拍攝時間讀（<code>2026-06-26_12-41-00__Color.png</code>）。</>,
+            <>一個資料夾裡有好幾個處理也可以：下一步填「每個處理幾株」，app 照拍攝順序分開。</>,
           ]} />
         <div className={`drop ${over ? 'over' : ''}`} onDragOver={e => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
           {progress ? <>{progress.what} {progress.done} / {progress.total} …<progress value={progress.done} max={progress.total} /></>
@@ -155,7 +156,7 @@ export default function FrameMode({ meta, openGuide, eid, onChanged, onDone }) {
         </div>
         {note && <div className="panel ok">
           <p>上傳完成：新增 <b>{note.added}</b> 張{note.dup ? `，${note.dup} 張之前已上傳過（略過）` : ''}{note.bad.length ? `，${note.bad.length} 張讀不了` : ''}。</p>
-          <p className="small">{note.auto === note.total ? '每一張的光照和株號都從資料庫對出來了。' : `${note.auto} / ${note.total} 張的光照和株號從資料庫對出來；其餘要在下一步自己填。`}</p>
+          <p className="small">{note.named === note.total ? `每一張都有處理了（${note.auto ? `${note.auto} 張從資料庫對出來，其餘` : ''}照資料夾名稱）。下一步看一眼對不對。` : `${note.named} / ${note.total} 張有處理；其餘 ${note.total - note.named} 張的資料夾名稱看不出處理，下一步在「資料夾與處理」填。`}</p>
           {note.bad.length > 0 && <p className="small warnc">{note.bad.slice(0, 5).join('；')}</p>}
         </div>}
         {frames.length > 0 && !progress && <div className="ctrl"><button onClick={() => setStep(2)}>接著：b 逐張檢查分株 →</button></div>}
@@ -165,13 +166,17 @@ export default function FrameMode({ meta, openGuide, eid, onChanged, onDone }) {
         <StepIntro title="b · 逐張檢查分株"
           purpose="每張照片裡一株一個顏色、一個株號。先在「總覽」快速看過：有問題的按 🚩 先不切，其餘一鍵切出；再回來一張一張調整 🚩 的。"
           steps={[
-            <><b>先填條件</b>：光照（和日期、批次）一樣的照片，在「總覽」選起來，在「光照與條件」填一次，按「套用」。不用一張一張打。</>,
+            <><b>先看「資料夾與處理」</b>：每個資料夾的處理是從名稱猜的，錯了改那一列。一個資料夾裡有好幾個處理 → 填「每個處理幾株」按 Enter，自動分成 A-1、A-2、A-3。黃色框 = 株數對不上，看那幾張。</>,
             <><b>排列不對</b>（株數、編號順序）：在下面「植物排列與編號」選好，按「套用」，還沒切的照片會一起改。</>,
             <><b>快速看過</b>：有問題的按 <b>🚩 先不切</b>，然後按 <b>一鍵切出其餘</b>。</>,
             <><b>調整 🚩 的</b>：點照片打開。葉片歸錯株 → 「中心點」；兩株疊在一起 → 「手動圈選」；株號不對 → 「點選順序編號」。</>,
           ]} />
+        {frames.length > 0 && view === 'grid' && <FolderPanel eid={eid} stamp={stamp} setErr={setErr} onApplied={() => { refreshFrames(eid); setLay(k => k + 1) }} openFrame={id => { setFid(id); setView('one') }} />}
         {frames.length > 0 && <LayoutBar eid={eid} meta={meta} nTarget={todo.length} setErr={setErr} onApplied={() => { refreshFrames(eid); setLay(k => k + 1) }} />}
-        {frames.length > 0 && view === 'grid' && <MetaBar eid={eid} frames={frames} shown={shown} picked={picked} setPicked={setPicked} setErr={setErr} onApplied={() => refreshFrames(eid)} />}
+        {frames.length > 0 && view === 'grid' && <details className="rx" open={picked.size > 0 || undefined}>
+          <summary>個別照片另外填（處理、日期、批次）</summary>
+          <MetaBar eid={eid} frames={frames} shown={shown} picked={picked} setPicked={setPicked} setErr={setErr} onApplied={() => refreshFrames(eid)} />
+        </details>}
         {frames.length > 0 && <div className="toolbar" style={{ marginTop: 10 }}>
           <div className="seg">
             <button className={view === 'grid' ? 'on' : ''} onClick={() => setView('grid')}>總覽</button>
@@ -196,9 +201,9 @@ export default function FrameMode({ meta, openGuide, eid, onChanged, onDone }) {
                   {f.error ? <span className="warnc small">讀取或分析錯誤</span> : <img loading="lazy" src={frameUrl(eid, f.id, 'thumb.jpg', f.rev)} alt={f.filename} />}
                 </button>
                 <div className="fcap">
-                  <label className="fpick" title="選起來，在上面的「光照與條件」一次填。按住 Shift 再點 = 從上一張選到這一張">
+                  <label className="fpick" title="選起來，在上面的「個別照片另外填」一次填。按住 Shift 再點 = 從上一張選到這一張">
                     <input type="checkbox" checked={picked.has(f.id)} onChange={() => {}} onClick={e => togglePick(f, e)} /> 選取</label>
-                  <b>{f.meta.light || <span className="warnc">未填光照</span>}</b> <span className="muted">{(f.meta.date || '').slice(5)} {f.meta.time || f.filename}</span><br />
+                  <b>{f.meta.light || <span className="warnc">未填處理</span>}</b> <span className="muted">{(f.meta.date || '').slice(5)} {f.meta.time || f.filename}</span><br />
                   <span className="small">{f.plants.length ? `${f.plants.length} 株（${f.plants[0]}–${f.plants[f.plants.length - 1]}）` : '沒有植株'}
                     {f.meta.n_expected && f.plants.length !== f.meta.n_expected ? <span className="warnc"> ≠ 資料庫 {f.meta.n_expected}</span> : ''}
                     {f.n_contacts > 0 && <span className="warnc" title="有植株相接"> · ⇄ 相接</span>}
@@ -209,13 +214,13 @@ export default function FrameMode({ meta, openGuide, eid, onChanged, onDone }) {
             </div>
           </> : <div className="scalegrid">
             <div className="callist framelist">
-              <div className="small muted">{nDone} / {frames.length} 張已切出{noLight ? <span className="warnc"> · {noLight} 張未填光照</span> : ''}</div>
+              <div className="small muted">{nDone} / {frames.length} 張已切出{noLight ? <span className="warnc"> · {noLight} 張未填處理</span> : ''}</div>
               {groups.map(([g, fs]) => <div key={g} className="callist">
                 {g && <div className="small muted fgroup">{g}</div>}
                 {fs.map(f => <button key={f.id} className={`calitem ${f.id === fid ? 'on' : ''}`} onClick={() => setFid(f.id)}>
                   {f.hold ? '🚩 ' : f.cut && !f.cut.stale ? '✓ ' : ''}{f.meta.time ? `${(f.meta.date || '').slice(5)} ${f.meta.time}` : f.filename}
                   <small>{f.error ? <span className="warnc">讀取或分析錯誤</span> : <>
-                    {f.meta.light ? <b>{f.meta.light}</b> : <span className="warnc">未填光照</span>} · {f.plants.length ? `株 ${f.plants[0]}–${f.plants[f.plants.length - 1]}` : '沒有植株'}
+                    {f.meta.light ? <b>{f.meta.light}</b> : <span className="warnc">未填處理</span>} · {f.plants.length ? `株 ${f.plants[0]}–${f.plants[f.plants.length - 1]}` : '沒有植株'}
                     {' · '}{!f.cut ? '還沒切' : f.cut.stale ? <span className="warnc">改過，要重切</span> : <span className="okmsg">已切 {f.cut.n} 株</span>}
                     {f.n_contacts > 0 && <span className="warnc" title="有植株相接"> · ⇄</span>}</>}</small>
                 </button>)}
@@ -243,13 +248,13 @@ export default function FrameMode({ meta, openGuide, eid, onChanged, onDone }) {
           {nCut > 0 && <a className="btn" href={`/api/exps/${eid}/cutouts.zip`} download>⬇ 下載切好的影像（ZIP，{nCut} 株）</a>}
           {nCut > 0 && <button onClick={onDone}>下一步：② 檢查圈選 →</button>}
         </div>
-        {nCut > 0 && <p className="small muted">ZIP 裡面：<code>批次/日期/光照/批次_日期_光照_plant-株號.png</code>（RGBA，原尺寸，四周 30 px 透明邊）、<code>manifest.csv</code>（每株的來源照片、在照片裡的位置、面積、旗標）、<code>README.txt</code>。
+        {nCut > 0 && <p className="small muted">ZIP 裡面：<code>批次/日期/處理/批次_日期_處理_plant-株號.png</code>（RGBA，原尺寸，四周 30 px 透明邊）、<code>manifest.csv</code>（每株的來源照片、在照片裡的位置、面積、旗標）、<code>README.txt</code>。
           在 ② 排除或刪除的植株不會放進 ZIP。</p>}
-        {noLight > 0 && <p className="note">有 {noLight} 張照片沒有光照代號：切出的植株不會自動分組，ZIP 裡也不會分到光照的資料夾。回 b 的「總覽」，選起來在「光照與條件」一次填上，再重新切出。</p>}
-        {byLight.length > 0 && <table className="mini" style={{ marginTop: 10 }}>
-          <thead><tr><th style={{ textAlign: 'left' }}>日期｜光照</th><th>照片</th><th>已切出的照片</th><th>切出的植株</th></tr></thead>
-          <tbody>{byLight.map(([k, v]) => <tr key={k}><td style={{ textAlign: 'left' }}>{k}</td><td>{v.frames}</td><td className={v.cut < v.frames ? 'warnc' : ''}>{v.cut}</td><td>{v.plants}</td></tr>)}</tbody>
-        </table>}
+        {noLight > 0 && <p className="note">有 {noLight} 張照片沒有處理：切出的植株不會自動分組，ZIP 裡也不會分到處理的資料夾。回 b 的「總覽」，在「資料夾與處理」填上，再重新切出。</p>}
+        {cells.length > 0 && <>
+          <h3 className="mxh">切出的植株：處理 × 日期</h3>
+          <Matrix cells={cells} rowName="處理" />
+        </>}
       </section>}
     </div>
   )
@@ -316,10 +321,9 @@ function MetaBar({ eid, frames, shown, picked, setPicked, setErr, onApplied }) {
   return (
     <div className="panel" style={{ marginTop: 10 }}>
       <div className="ctrl" style={{ marginTop: 0, gap: 8 }}>
-        <b>光照與條件</b>
         <span className="small muted">① 選照片：</span>
         <button className="chip" onClick={() => pick(shown)}>全選（目前顯示的 {shown.length} 張）</button>
-        {blank.length > 0 && blank.length < frames.length && <button className="chip warnchip" onClick={() => pick(blank)}>未填光照的 {blank.length} 張</button>}
+        {blank.length > 0 && blank.length < frames.length && <button className="chip warnchip" onClick={() => pick(blank)}>未填處理的 {blank.length} 張</button>}
         {folders.length > 1 && <select value="" onChange={e => pick(frames.filter(f => folder(f) === e.target.value))}>
           <option value="" disabled>選一個資料夾…</option>
           {folders.map(g => <option key={g} value={g}>{g || '（沒有資料夾）'}（{frames.filter(f => folder(f) === g).length} 張）</option>)}</select>}
@@ -328,14 +332,14 @@ function MetaBar({ eid, frames, shown, picked, setPicked, setErr, onApplied }) {
       </div>
       <div className="ctrl" style={{ gap: 12 }}>
         <span className="small muted">② 填一次：</span>
-        <label><b style={{ minWidth: 0 }}>光照</b> <input className="txt" style={{ width: 90 }} list="mb-lights" placeholder="A-1" value={form.light} onChange={e => setForm({ ...form, light: e.target.value })} /></label>
-        {lights.slice(0, 8).map(l => <button key={l} className={`chip ${form.light === l ? 'on' : ''}`} title="這個實驗已經用過的光照代號，點一下填入" onClick={() => setForm({ ...form, light: l })}>{l}</button>)}
+        <label><b style={{ minWidth: 0 }}>處理</b> <input className="txt" style={{ width: 90 }} list="mb-lights" placeholder="A-1" value={form.light} onChange={e => setForm({ ...form, light: e.target.value })} /></label>
+        {lights.slice(0, 8).map(l => <button key={l} className={`chip ${form.light === l ? 'on' : ''}`} title="這個實驗已經用過的處理，點一下填入" onClick={() => setForm({ ...form, light: l })}>{l}</button>)}
         <label>日期 <input className="txt" style={{ width: 116 }} list="mb-dates" placeholder="2026-06-26" value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} /></label>
         <label>批次 <input className="txt" style={{ width: 120 }} list="mb-batches" value={form.batch} onChange={e => setForm({ ...form, batch: e.target.value })} /></label>
         <datalist id="mb-lights">{lights.map(v => <option key={v} value={v} />)}</datalist>
         <datalist id="mb-dates">{dates.map(v => <option key={v} value={v} />)}</datalist>
         <datalist id="mb-batches">{batches.map(v => <option key={v} value={v} />)}</datalist>
-        <label title="選取的照片裡，批次＋日期＋光照都相同的，照拍攝順序接著編：第一張從起始株號開始，下一張接在它後面（4 株 → 1–4，下一張 5–8）。不勾 = 株號不動。">
+        <label title="選取的照片裡，批次＋日期＋處理都相同的，照拍攝順序接著編：第一張從起始株號開始，下一張接在它後面（4 株 → 1–4，下一張 5–8）。不勾 = 株號不動。">
           <input type="checkbox" checked={form.cont} onChange={e => setForm({ ...form, cont: e.target.checked })} /> 株號接續編</label>
         {form.cont && <label>從 <input className="txt num" type="number" min="1" max="200" style={{ width: 60 }} value={form.start} onChange={e => setForm({ ...form, start: e.target.value })} /> 號開始</label>}
         <button disabled={busy || !sel.length || !filled} onClick={apply}>套用到選取的 {sel.length} 張</button>
@@ -483,7 +487,7 @@ function Editor({ eid, fid, exp, meta, setErr, onDone, onChange, onDeleted, goNe
     if (res.contacts.length) issues.push(`⇄ 相接的植株：${res.contacts.map(c => `第 ${c.plants[0]}、${c.plants[1]} 株`).join('；')}。照片看不出重疊的葉片是誰的，分界是估計的（或你手動畫的），請看一下合不合理。`)
     if (res.seeds_off_plant.length) issues.push(`有 ${res.seeds_off_plant.length} 個中心點不在植株上，沒有作用：拖到葉片上或刪掉。`)
     if (plants.some(p => !p.area)) issues.push(`第 ${plants.filter(p => !p.area).map(p => p.plant).join('、')} 株沒有像素。`)
-    if (!f.meta.light) issues.push('還沒填光照代號：打開下面的「設定」填上；很多張都一樣時，回「總覽」選起來一次填。切出後才會自動分組。')
+    if (!f.meta.light) issues.push('還沒填處理：回「總覽」在「資料夾與處理」填；只有這一張不一樣時，打開下面的「設定」填。切出後才會自動分組。')
   }
 
   return (
@@ -494,7 +498,7 @@ function Editor({ eid, fid, exp, meta, setErr, onDone, onChange, onDeleted, goNe
       </div>
       {f.error ? <p className="note">這張照片分析失敗：{f.error}</p> : <>
         {res && (issues.length ? <div className="note">{issues.map((t, i) => <div key={i}>{t}</div>)}</div>
-          : <p className="okmsg small">✓ 找到 {nPlants} 株，彼此沒有相接{fromDb ? `；光照 ${f.meta.light}、株號 ${plants[0]?.plant}–${plants[plants.length - 1]?.plant} 來自資料庫的拍攝時間` : ''}。看一下顏色對不對就可以切出。</p>)}
+          : <p className="okmsg small">✓ 找到 {nPlants} 株，彼此沒有相接{fromDb ? `；處理 ${f.meta.light}、株號 ${plants[0]?.plant}–${plants[plants.length - 1]?.plant} 來自資料庫的拍攝時間` : ''}。看一下顏色對不對就可以切出。</p>)}
 
         <div className="toolbar">
           <div className="seg">
@@ -596,16 +600,16 @@ function Editor({ eid, fid, exp, meta, setErr, onDone, onChange, onDeleted, goNe
         </details>}
 
         <details className="rx" open={!f.meta.light || undefined}>
-          <summary>設定（光照、株號、株數、綠色閾值）{fromDb ? ' — 已從資料庫自動填好' : ''}</summary>
+          <summary>設定（處理、株號、株數、綠色閾值）{fromDb ? ' — 已從資料庫自動填好' : ''}</summary>
           <div className="ctrl">
             <label>批次 <input className="txt" style={{ width: 120 }} value={form.batch} onChange={e => setForm({ ...form, batch: e.target.value })} /></label>
             <label>日期 <input className="txt" style={{ width: 110 }} value={form.date} placeholder="2026-06-26" onChange={e => setForm({ ...form, date: e.target.value })} /></label>
-            <label><b>光照</b> <input className="txt" style={{ width: 70 }} value={form.light} placeholder="A-1" onChange={e => setForm({ ...form, light: e.target.value })} /></label>
+            <label><b>處理</b> <input className="txt" style={{ width: 70 }} value={form.light} placeholder="A-1" onChange={e => setForm({ ...form, light: e.target.value })} /></label>
             <label>起始株號 <input className="txt num" type="number" min="1" max="200" style={{ width: 64 }} value={form.start_number} onChange={e => setForm({ ...form, start_number: e.target.value })} /></label>
             <button className={metaChanged ? '' : 'ghost'} disabled={!metaChanged || busy}
               onClick={() => patch({ meta: { batch: form.batch, date: form.date, light: form.light, start_number: +form.start_number || 1 } })}>套用</button>
           </div>
-          <p className="small muted" style={{ margin: '4px 0' }}>{fromDb ? '光照與株號是用檔名的拍攝時間，從實驗室資料庫對出來的。' : f.meta.time ? `拍攝時間 ${f.meta.time}，資料庫裡沒有這個時間：請自己填光照和起始株號。` : '檔名裡沒有拍攝時間：請自己填。'}</p>
+          <p className="small muted" style={{ margin: '4px 0' }}>{fromDb ? '處理與株號是用檔名的拍攝時間，從實驗室資料庫對出來的。' : f.meta.time ? `拍攝時間 ${f.meta.time}，資料庫裡沒有這個時間：請自己填處理和起始株號。` : '檔名裡沒有拍攝時間：請自己填。'}</p>
           <div className="ctrl">
             <label title={meta?.frame_formulas?.n_plants}>株數 <input className="txt num" type="number" min="0" max="60" style={{ width: 56 }} value={form.n_plants} onChange={e => setForm({ ...form, n_plants: e.target.value })} /></label>
             <label title={meta?.frame_formulas?.threshold}>綠色閾值 <input className="txt num" type="number" min="0" max="255" style={{ width: 64 }} value={form.threshold} onChange={e => setForm({ ...form, threshold: e.target.value })} /></label>

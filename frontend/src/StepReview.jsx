@@ -47,7 +47,7 @@ export default function StepReview({ exp, images, meta, patchImage, reload, onNe
       <div className="ctrl">
         {counts.check > 0
           ? <button onClick={() => open(checkIds, 0)}>開始逐張確認黃框（{counts.check} 張）</button>
-          : <><span className="okmsg">✓ 沒有需要確認的照片</span><button onClick={onNext}>下一步：分組 →</button></>}
+          : <><span className="okmsg">✓ 沒有需要確認的照片</span><button onClick={onNext}>下一步 →</button></>}
         <span className="muted small">點任何一張縮圖也可以打開大圖。</span>
       </div>
       {!shown.length && <p className="muted">這個分類沒有照片。</p>}
@@ -112,7 +112,7 @@ function Viewer({ exp, meta, queue, pos, setPos, images, close, patchImage, onNe
       <div className="panel ok">
         <h2>這一輪看完了 ✓</h2>
         <p>{left ? `還有 ${left} 張待確認（你按了「下一張」跳過）。` : '這一輪的照片都確認過了。'}</p>
-        <div className="ctrl"><button className="ghost" onClick={close}>回到縮圖</button><button onClick={onNext}>下一步：分組 →</button></div>
+        <div className="ctrl"><button className="ghost" onClick={close}>回到縮圖</button><button onClick={onNext}>下一步 →</button></div>
       </div>
     </section>
   )

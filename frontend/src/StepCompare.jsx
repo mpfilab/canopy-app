@@ -3,11 +3,14 @@ import BoxPlot from './BoxPlot.jsx'
 import { api, num, pfmt, imgUrl } from './lib.js'
 import { StepIntro, PlantStrip } from './ui.jsx'
 import Lightbox from './Lightbox.jsx'
+import GrowthView from './GrowthView.jsx'
 
 const SHEETS = [
   ['README', '注意事項（統計限制、單位、未納入的照片數）'],
   ['per_plant', '每株一列：條件、批次／日期／光照／株號、所有數值、是否超出畫面、人工修改次數'],
   ['per_condition', '每個條件 × 每個數值：n、平均、SD、SE、Δ%、Dunnett p'],
+  ['per_treatment_date', '每個批次 × 處理 × 日期的 n、平均、SD（生長曲線的數字；有處理和日期的植株才有）'],
+  ['per_plant_change', '每一株從第一個日期到最後一個日期的數值與變化量'],
   ['omnibus_tests', '每個數值的 ANOVA 表、前提檢查與 Kruskal–Wallis'], ['tukey_pairs', '每兩個條件的 Tukey HSD（兩兩比較）'],
   ['how_measured', '每個數值怎麼量（和 app 說明頁同一份）'],
   ['segmentation', '電腦怎麼找植株、黃框規則、參數'],
@@ -29,11 +32,18 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
   }, [images])
   const dims = useMemo(() => Object.fromEntries(['date', 'light', 'batch'].map(k =>
     [k, [...new Set(Object.values(condMeta).flatMap(c => [...c[k]]))].sort()])), [condMeta])
-  const [quick, setQuick] = useState({ date: '', light: '', batch: '' })
+  // photos that carry treatment + date on several dates: the page asks what to compare (treatments / time / plants)
+  const byDate = dims.date.length > 1 && (images || []).some(i => !i.excluded && i.meta?.light && i.meta?.date)
+  const [mode, setMode] = useState('treat')            // 'treat' | 'time' | 'plant'
+  const [quick, setQuick] = useState(() => ({ date: byDate ? dims.date[dims.date.length - 1] : '', light: '', batch: '' }))
   const matchQuick = (c, q) => ['date', 'light', 'batch'].every(k => !q[k] || condMeta[c]?.[k].has(q[k]))
   const showQuick = conditions.length > 1 && (dims.date.length > 1 || dims.batch.length > 1)
   // many conditions (several dates imported at once): start with the first date only, so the plot stays readable
   const [chosen, setChosen] = useState(() => {
+    if (byDate) {
+      const lastDay = conditions.filter(c => condMeta[c]?.date.has(dims.date[dims.date.length - 1]))
+      if (lastDay.length) return lastDay
+    }
     if (conditions.length > 24 && dims.date.length > 1) {
       const first = conditions.filter(c => condMeta[c]?.date.has(dims.date[0]))
       if (first.length) return first
@@ -52,7 +62,10 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
     const added = conditions.filter(c => !known.current.includes(c)); known.current = conditions
     setChosen(ch => conditions.filter(c => ch.includes(c) || added.includes(c)))
   }, [conditions])
-  const control = exp.control && chosen.includes(exp.control) ? exp.control : ''
+  // the control is a treatment: on another date it is the condition with the same treatment
+  const lightOf = c => (condMeta[c]?.light.size === 1 ? [...condMeta[c].light][0] : '')
+  const ctlLight = exp.control_light || (exp.control ? lightOf(exp.control) : '')
+  const control = exp.control && chosen.includes(exp.control) ? exp.control : (ctlLight && chosen.find(c => lightOf(c) === ctlLight)) || ''
   const traits = [...(meta?.compare_traits ?? ['solidity']), ...(exp.px_per_cm ? ['area_cm2', 'hull_area_cm2', 'perimeter_cm', 'width_cm', 'height_cm'] : [])]
   const baseTrait = trait.replace(/_cm2?$/, '')
   useEffect(() => { if (!exp.px_per_cm && /_cm2?$/.test(trait)) setTrait(trait.replace(/_cm2?$/, '')) }, [exp.px_per_cm, trait])
@@ -75,22 +88,36 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
   return (
     <section className="card">
       <StepIntro title="④ 比較與匯出 Compare & export"
-        purpose="把不同光照條件的植株放在一起比，看哪些條件和對照組不同，最後下載 Excel。"
+        purpose="把植株放在一起比：同一天比不同處理、看每個處理隨時間的變化、或看同一個處理裡每一株的差異。最後下載 Excel。"
         steps={[
           <>選 <b>對照組</b>：其他條件都會和它比較（例如一般白光）。不選的話只顯示平均，不做檢定。</>,
           <>選要看的 <b>指標</b>，下方會說明它代表什麼、怎麼量的。</>,
           <>看圖和表，再按 <b>下載 Excel</b>（所有指標都會在裡面，不只目前這一個）。</>,
         ]} />
 
-      <div className="settings3">
-        <div className="setbox">
-          <h4>1 · 對照組</h4>
-          <select value={exp.control ?? ''} onChange={e => patchExp({ control: e.target.value })}>
-            <option value="">（不選：不做檢定）</option>{conditions.map(c => <option key={c}>{c}</option>)}</select>
-          <p className="small muted">每個條件都用 Dunnett 檢定和它比。</p>
+      {byDate && <div className="modesw">
+        <span className="small muted">要比什麼？</span>
+        <div className="seg">
+          <button className={mode === 'treat' ? 'on' : ''} onClick={() => setMode('treat')}>比處理<small>同一天，不同處理</small></button>
+          <button className={mode === 'time' ? 'on' : ''} onClick={() => setMode('time')}>比時間<small>每個處理的生長曲線</small></button>
+          <button className={mode === 'plant' ? 'on' : ''} onClick={() => setMode('plant')}>比植株<small>同一個處理，每一株</small></button>
         </div>
+      </div>}
+      {byDate && mode === 'treat' && <div className="chips daypick">
+        <span className="small muted">看哪一天：</span>
+        {dims.date.map(d => <button key={d} className={`chip ${quick.date === d ? 'on' : ''}`} onClick={() => pickQuick('date', d)}>{d.replace(/-/g, '').slice(-4)}</button>)}
+        <button className={`chip ${quick.date === '' ? 'on' : ''}`} onClick={() => pickQuick('date', '')}>全部日期</button>
+      </div>}
+
+      <div className={`settings3 ${mode !== 'treat' ? 'two' : ''}`}>
+        {mode === 'treat' && <div className="setbox">
+          <h4>1 · 對照組</h4>
+          <select value={control} onChange={e => patchExp({ control: e.target.value, control_light: lightOf(e.target.value) })}>
+            <option value="">（不選：不做檢定）</option>{(byDate ? chosen : conditions).map(c => <option key={c}>{c}</option>)}</select>
+          <p className="small muted">每個條件都用 Dunnett 檢定和它比。{byDate ? '換日期時會自動換成同一個處理。' : ''}</p>
+        </div>}
         <div className="setbox">
-          <h4>2 · 指標</h4>
+          <h4>{mode === 'treat' ? '2 · ' : ''}指標</h4>
           <select value={trait} onChange={e => setTrait(e.target.value)}>
             {traits.map(t => <option key={t} value={t}>{meta?.labels?.[t.replace(/_cm2?$/, '')] ?? t}{/_cm2?$/.test(t) ? `（${t.endsWith('2') ? 'cm²' : 'cm'}）` : ''}</option>)}</select>
           {doc && <div className="tdoc">
@@ -101,7 +128,8 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
           </div>}
         </div>
         <div className="setbox">
-          <h4>3 · 要比較的條件</h4>
+          <h4>{mode === 'treat' ? '3 · 要比較的條件' : '納入哪些照片'}</h4>
+          {mode === 'treat' && <>
           {showQuick && <div className="quick">
             <span className="small"><b>快速選擇</b>（一次只比某一天、某一種光照或某一批）</span>
             <div className="ctrl">
@@ -117,13 +145,16 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
           <div className="chips">{conditions.map(c => <label key={c} className="chk"><input type="checkbox" checked={chosen.includes(c)}
             onChange={e => setChosen(e.target.checked ? conditions.filter(x => x === c || chosen.includes(x)) : chosen.filter(x => x !== c))} /> {c}</label>)}</div>
           <div className="ctrl"><button className="ghost" onClick={() => setChosen(conditions)}>全選</button><button className="ghost" onClick={() => setChosen([])}>全不選</button></div>
+          </>}
           <label className="chk"><input type="checkbox" checked={inclUnrev} onChange={e => setInclUnrev(e.target.checked)} /> 納入還沒確認的黃框照片</label>
           <ScaleBox exp={exp} status={scaleStatus} patchExp={patchExp} openGuide={openGuide} openScale={openScale} />
         </div>
       </div>
 
-      {!chosen.length && <p className="muted">請至少勾一個條件。</p>}
-      {ev && chosen.length > 0 && <>
+      {mode !== 'treat' && <GrowthView exp={exp} mode={mode} trait={trait} label={meta?.labels?.[baseTrait] ?? trait} fmtV={fmtV} inclUnrev={inclUnrev}
+        patchExp={patchExp} setErr={setErr} openLb={(items, start) => setLb({ items, start })} />}
+      {mode === 'treat' && !chosen.length && <p className="muted">請至少勾一個條件。</p>}
+      {mode === 'treat' && ev && chosen.length > 0 && <>
         <div className="plotwrap">
           <BoxPlot points={ev.points} order={ev.rows.map(r => r.condition)} control={control} label={meta?.labels?.[baseTrait] ?? trait}
             onPick={openPoint} onHover={setHover} active={hover?.id} letters={Object.fromEntries(ev.rows.map(r => [r.condition, r.letters]))} />
@@ -161,7 +192,7 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
 
       <div className="panel">
         <div className="ctrl"><a className="btn primary" href={xlsx}>⬇ 下載 Excel</a>
-          <span className="small muted">依目前勾選的條件與對照組，所有指標都會輸出。</span></div>
+          <span className="small muted">{mode === 'treat' ? '依目前勾選的條件與對照組，所有指標都會輸出。' : '依「比處理」目前勾選的條件輸出，所有指標都在裡面；每個處理每天的平均在 per_treatment_date，每一株的變化在 per_plant_change。'}</span></div>
         <details><summary className="small">Excel 裡有哪些分頁</summary>
           <table className="mini"><tbody>{SHEETS.map(([s, d]) => <tr key={s}><td style={{ textAlign: 'left' }}><code>{s}</code></td><td style={{ textAlign: 'left' }}>{d}</td></tr>)}</tbody></table></details>
       </div>

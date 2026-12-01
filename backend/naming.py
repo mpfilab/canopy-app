@@ -17,7 +17,9 @@ _DATE8 = re.compile(r"^(20\d{2})(\d{2})(\d{2})$")
 _MMDD = re.compile(r"^(\d{2})(\d{2})$")
 _PLANT = re.compile(r"^(?:plant|p|株)[-_ ]?(\d{1,3})$", re.I)
 _BATCH = re.compile(r"^(?:[A-Za-z]+[-_ ]?)?(?:run|batch|r)[-_ ]?(\d{1,2})$", re.I)
-_BATCH_ZH = re.compile(r"第\s*(\d{1,2})\s*批")
+_BATCH_ZH = re.compile(r"第\s*(\d{1,2}|[一二三四五六七八九十])\s*批")
+_ZH_NUM = {c: k + 1 for k, c in enumerate("一二三四五六七八九十")}
+_VISIT = re.compile(r"^(?:day|d|das|dat)[-_ ]?\d{1,3}$|^第\s*\d{1,3}\s*[天次]$", re.I)   # "day3", "第3次": the visit, not a treatment
 
 SCHEMES = {
     "light": ["light"],
@@ -68,7 +70,7 @@ def _token(tok, out):
         return True
     m = _BATCH_ZH.search(tok)
     if m:
-        out.setdefault("batch", f"run{m[1]}")
+        out.setdefault("batch", f"run{_ZH_NUM.get(m[1], m[1])}")
         return True
     m = _LIGHT.match(tok)
     if m:
@@ -140,3 +142,72 @@ def resolve_scheme(scheme, metas):
     if scheme in SCHEMES:
         return SCHEMES[scheme]
     return auto_scheme(metas)
+
+
+# ---------------- treatment from any folder name (v0.14) ----------------
+# The patterns above only know light codes (A-1, L05). People name folders in other ways ("0610_lettuce_5A", "紅光",
+# "control"), so the whole set of folders of an experiment is looked at together:
+#   1. a folder name is cut into words at spaces and underscores; "5A" is cut into "5" and "A"
+#   2. words that are a date, a capture time, a batch or a plant number are taken out
+#   3. words that every folder has ("lettuce") say nothing about the treatment and are taken out
+#   4. numbers that only change with the date (the 5th, 16th visit) are taken out
+#   5. what is left is the treatment group ("A"); nothing left -> the last word that is not a date
+# It is a guess: the page shows it per folder and a person can change it.
+_NUM_LETTERS = re.compile(r"^(\d+)([A-Za-z]{1,3})$")
+_BAD_CHARS = re.compile(r"[^\w .:+-]")
+
+
+def clean_name(s):
+    """A treatment / batch name that fits the stored fields: letters, digits, space . : + - _ ; at most 40 characters."""
+    return _BAD_CHARS.sub("-", (s or "").strip())[:40].strip() or None
+
+
+def _folder_words(folder):
+    """(words, date, batch) of one folder path; `words` are the ones that are not a date, batch or plant number."""
+    words, found = [], {}
+    for part in [p for p in (folder or "").replace("\\", "/").split("/") if p]:
+        one = {}
+        if _VISIT.match(part.strip()):
+            continue
+        if _token(part.strip(), one) and not one.get("light"):      # the whole folder name is a date / batch / plant
+            for k, v in one.items():
+                found.setdefault(k, v)
+            continue
+        for tok in re.split(r"[\s_]+", part.strip()):
+            if not tok:
+                continue
+            m = _NUM_LETTERS.match(tok)
+            for t in ([m[1], m[2]] if m else [tok]):
+                one = {}
+                if (_CAPTURE.match(t) or _DATE8.match(t) or _MMDD.match(t) or _PLANT.match(t) or _BATCH.match(t) or _BATCH_ZH.search(t)) \
+                        and _token(t, one) and not one.get("light"):
+                    for k, v in one.items():
+                        found.setdefault(k, v)
+                elif not _VISIT.match(t):
+                    words.append(t)
+    return words, found.get("date"), found.get("batch")
+
+
+def guess_groups(folders):
+    """{folder: dict(group, date, batch)} for all folders of an experiment. group is None when the name holds no word
+    that could be a treatment (a folder that is only a date, or photos without a folder)."""
+    info = {f: _folder_words(f) for f in folders}
+    named = [f for f in folders if info[f][0]]
+    common = set.intersection(*(set(info[f][0]) for f in named)) if len(named) > 1 else set()
+    by_date = {}
+    for f in named:
+        by_date.setdefault(info[f][1], []).append(frozenset(w for w in info[f][0] if w.isdigit()))
+    # numbers are "the visit number" when every folder of one date has the same numbers and there are numbers at all
+    visit_numbers = len(named) > 1 and all(len(set(v)) == 1 for v in by_date.values())
+    out = {}
+    for f in folders:
+        words, date, batch = info[f]
+        rest = [w for w in words if w not in common and not (visit_numbers and w.isdigit())]
+        if not rest:
+            rest = [w for w in words if not w.isdigit()][-1:] or words[-1:]
+        group = None
+        if rest:
+            m = _LIGHT.match(rest[0]) if len(rest) == 1 else None
+            group = _norm_light(m) if m else clean_name("-".join(rest))
+        out[f] = dict(group=group, date=date, batch=batch)
+    return out

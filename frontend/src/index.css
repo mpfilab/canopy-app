@@ -264,3 +264,38 @@ table.pmat td, table.pmat th { text-align:center; padding:3px 8px; font-size:12p
 .updbar { border-color:var(--accent); } .updbar .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
 .updnote { cursor:pointer; }
 .updbar { margin-bottom:12px; }
+
+/* v0.14: folders -> treatments */
+.foldp .fold-date { border-top:1px solid var(--line); margin-top:8px; padding-top:6px; }
+.fold-dh { font-weight:700; color:var(--accent); font-size:13px; margin-bottom:4px; }
+.fold-row { display:grid; grid-template-columns:minmax(150px, 210px) minmax(0, 1fr); gap:10px; padding:6px 0; border-top:1px dashed var(--line); }
+.fold-row:first-of-type { border-top:0; }
+.fold-name { display:flex; flex-direction:column; gap:4px; min-width:0; } .fold-name .mono { overflow-wrap:anywhere; }
+.fold-runs { display:flex; flex-wrap:wrap; gap:4px 0; align-items:stretch; min-width:0; }
+.fold-seg { display:flex; align-items:stretch; }
+.fold-run { border:1px solid var(--line); border-top:3px solid var(--accent); border-radius:8px; padding:4px; background:#0d1410; }
+.fold-run.bad { border-color:#a8742a; border-top-color:var(--checkc); background:#1f1a10; }
+.fold-thumbs { display:flex; flex-wrap:wrap; align-items:center; } .fold-cell { display:flex; align-items:center; }
+.fold-thumb { background:#0a0f0c; border:0; padding:0; border-radius:6px; overflow:hidden; width:84px; color:var(--muted); font-weight:400; display:flex; flex-direction:column; }
+.fold-thumb img { width:84px; height:70px; object-fit:cover; display:block; } .fold-thumb small { font-size:10.5px; padding:1px 0 2px; width:100%; text-align:center; }
+.fold-thumb.hold { outline:2px solid #a8742a; }
+.fold-cut, .fold-join { background:transparent; color:var(--muted); border:0; padding:0 3px; font-size:13px; font-weight:400; align-self:stretch; min-width:20px; }
+.fold-cut { opacity:.55; } .fold-cut:hover:not(:disabled), .fold-join:hover:not(:disabled) { opacity:1; color:var(--accent); background:#1d2a23; border-radius:6px; }
+.fold-join { padding:0 5px; }
+.fold-cap { display:flex; gap:6px; align-items:center; margin-top:4px; font-size:12px; flex-wrap:wrap; }
+.fold-cap .txt { width:86px; padding:3px 6px; font-size:13px; font-weight:700; }
+.mxh { margin:14px 0 6px; font-size:14px; } .mx .tbl { max-height:420px; } .mx td, .mx th { padding:4px 8px; }
+@media (max-width: 640px) { .fold-row { grid-template-columns:1fr; } }
+
+/* v0.14: compare by treatment / time / plant */
+.modesw { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:4px 0 10px; }
+.modesw .seg button { display:inline-flex; flex-direction:column; align-items:flex-start; line-height:1.25; padding:7px 16px; }
+.modesw .seg button small { font-weight:400; font-size:11px; opacity:.8; }
+.daypick { margin:0 0 10px; }
+.settings3.two { grid-template-columns:minmax(0, 1.4fr) minmax(0, 1fr); }
+@media (max-width: 900px) { .settings3.two { grid-template-columns:1fr; } }
+.lc { position:relative; }
+.lctip { position:absolute; top:10px; background:#0a0f0c; border:1px solid var(--line); border-radius:8px; padding:6px 10px; font-size:12.5px; pointer-events:none; z-index:3; min-width:150px; box-shadow:0 4px 14px rgba(0,0,0,.4); }
+.lcrow { display:flex; gap:6px; align-items:center; white-space:nowrap; } .lcrow b { min-width:44px; text-align:right; font-variant-numeric:tabular-nums; }
+.lckey { display:inline-block; width:14px; height:3px; border-radius:2px; vertical-align:middle; margin-right:5px; flex:none; }
+.lclegend { display:flex; flex-wrap:wrap; gap:4px 16px; font-size:12.5px; margin:2px 0 0 64px; color:var(--text); }
