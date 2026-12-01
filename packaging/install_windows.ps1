@@ -4,7 +4,7 @@
 # clone); that folder is copied and left as it is. Everything this script writes or downloads stays in BASE:
 #   BASE\app     the program (replaced on update)      BASE\data   experiments and photos (never touched here)
 #   BASE\venv    Python 3.11 + the pinned packages     BASE\tools  uv, its Python and its download cache
-#   BASE\Start Canopy.bat   double-click to start (written by this script)
+#   BASE\Start Canopy.bat   double-click to start (written by this script; it runs packaging\start_windows.ps1)
 # BASE is %USERPROFILE%\CanopyApp, or C:\CanopyApp when the profile path has non-ASCII characters (OpenCV on Windows
 # cannot read or write image files under such a path). To update: run again from the newer copy. To remove: delete BASE.
 # Lines starting with @@ mark progress, success and failure (the same markers as install_unix.sh).
@@ -146,17 +146,21 @@ if ($Src -ne $App) {
     Fail "無法換上新版程式。如果 Canopy 正在執行，請先關閉它的視窗再重新安裝。"
   }
 }
-# a file to double-click (plain ASCII, so cmd.exe reads it on any system code page)
+# a file to double-click (plain ASCII, so cmd.exe reads it on any system code page). It only calls
+# app\packaging\start_windows.ps1, which holds the start-and-update loop. It is written only when its text differs:
+# during an update from inside the app this .bat is still running, and cmd.exe reads a .bat line by line from disk.
 $startLines = @(
   '@echo off',
   'title Canopy',
   'cd /d "%~dp0"',
-  'echo Canopy: starting. The browser opens when it is ready.',
-  'echo Keep this window open while you work. Close it to stop the app.',
-  '"venv\Scripts\python.exe" -X utf8 "app\launch.py" --data "data" --open',
+  'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0app\packaging\start_windows.ps1"',
   'if errorlevel 1 pause'
 )
-Set-Content -LiteralPath (Join-Path $Base "Start Canopy.bat") -Value $startLines -Encoding ASCII
+$startFile = Join-Path $Base "Start Canopy.bat"
+$startText = ($startLines -join "`r`n") + "`r`n"
+$haveStart = ""
+if (Test-Path -LiteralPath $startFile) { $haveStart = [IO.File]::ReadAllText($startFile, [Text.Encoding]::ASCII) }
+if ($haveStart -ne $startText) { [IO.File]::WriteAllText($startFile, $startText, [Text.Encoding]::ASCII) }
 
 # ---- 5. check that it imports, and record what was installed ----
 Step "5/5" "檢查"

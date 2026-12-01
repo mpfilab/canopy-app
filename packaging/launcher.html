@@ -205,7 +205,8 @@ function showIdle(msg = null) {
              `放入分析程式 v${m ? m.version : "?"}（${m ? (m.size / 1e6).toFixed(1) : "?"} MB）`, "要移除時，刪除 CanopyApp 資料夾即可"],
       actions: [button("安裝", () => install("安裝"), true)], msg,
     });
-  } else if (m && i.bundle_sha256 !== m.sha256) {
+  } else if (m && (i.bundle_sha256 ? i.bundle_sha256 !== m.sha256 : i.version !== m.version)) {
+    // no bundle hash: the copy was installed or updated from GitHub (the app's own 更新 button), so compare versions
     view({
       title: "有新版可以更新", pill: `v${i.version} → v${m.version}`, tone: "warn",
       lead: "更新只換程式，你的照片和實驗資料不會被動到。套件版本沒變時不會重新下載。",

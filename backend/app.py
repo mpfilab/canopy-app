@@ -17,6 +17,7 @@ import library
 import naming
 import frames
 import seg_frame
+import update
 from export import evaluate, export_xlsx, versions, APP_VERSION
 from seg_single import DEFAULTS, FORMULAS_SINGLE, FLAG_DOCS, SEG_STEPS
 from seg_tray import analyze_tray
@@ -37,6 +38,22 @@ def _404(fn):
 @app.get("/api/health")
 def health():
     return {"ok": True, **versions()}
+
+
+@app.get("/api/update")
+def update_status(refresh: bool = False):
+    """Local edition only: is a newer version on GitHub, and how far a running update is (backend/update.py)."""
+    return update.status(refresh)
+
+
+@app.post("/api/update/apply")
+def update_apply():
+    try:
+        return update.apply()
+    except PermissionError as ex:
+        raise HTTPException(404, str(ex))
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
 
 
 @app.get("/api/meta")

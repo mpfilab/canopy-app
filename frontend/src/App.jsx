@@ -3,6 +3,8 @@ import TrayMode from './TrayMode.jsx'
 import SingleMode from './SingleMode.jsx'
 import Guide from './Guide.jsx'
 import ScaleMode from './ScaleMode.jsx'
+import UpdateBar from './UpdateBar.jsx'
+import { useUpdate } from './useUpdate.js'
 import { api } from './lib.js'
 
 const ls = { get: k => { try { return localStorage.getItem(k) } catch { return null } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch { /* private window */ } } }
@@ -17,6 +19,7 @@ export default function App() {
   const [exps, setExps] = useState([])
   const [eid, setEid] = useState(() => ls.get('canopy.eid') || '')
   const [err, setErr] = useState(null)
+  const update = useUpdate()
   useEffect(() => { fetch('/api/meta').then(r => r.json()).then(setMeta).catch(() => {}) }, [])
   const refreshExps = useCallback(() => api('/api/exps').then(l => { setExps(l); return l }).catch(e => { setErr(e.message); return [] }), [])
   useEffect(() => { refreshExps().then(l => setEid(id => (id && !l.some(e => e.id === id) ? '' : id))) }, [refreshExps])
@@ -28,6 +31,7 @@ export default function App() {
     <div className="wrap">
       <header>
         <h1>🌱 冠層徒長分析 <span style={{ color: 'var(--muted)', fontWeight: 400 }}>Canopy Elongation</span> <span className="ver">v{meta?.version ?? ''}</span></h1>
+        {update.upd?.local && <button className="chip" onClick={update.check} disabled={update.checking} title="向 GitHub 查詢有沒有新版">{update.checking ? '查詢中…' : '檢查更新'}</button>}
         <div className="modes" role="tablist">
           {tab('analysis', '分析 Analysis')}
           <span className="navsep">工具</span>
@@ -37,6 +41,7 @@ export default function App() {
           {tab('guide', '說明 Guide')}
         </div>
       </header>
+      <UpdateBar upd={update.upd} note={update.note} setNote={update.setNote} />
       {err && <div className="msg errbar" onClick={() => setErr(null)}>⚠️ {err}（點一下關閉）</div>}
       {page === 'analysis' && <>
         <ExperimentBar exps={exps} eid={eid} setEid={setEid} refreshExps={refreshExps} setErr={setErr} openGuide={openGuide} />

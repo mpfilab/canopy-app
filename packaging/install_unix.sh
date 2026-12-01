@@ -91,16 +91,38 @@ if [ "$SRC" != "$BASE/app" ]; then
   mv "$NEW" "$BASE/app"
   rm -rf "$BASE/app.old"
 fi
-# a file to double-click; written here, so macOS does not treat it as a download
+# a file to double-click; written here, so macOS does not treat it as a download. Written to a new file and renamed,
+# because during an update from inside the app the old start file is the script that is running this one.
 START="$BASE/Start Canopy.command"
-cat > "$START" <<'STARTEOF'
+cat > "$START.new" <<'STARTEOF'
 #!/bin/sh
 # Start the canopy app; the browser opens when it is ready. Close this window to stop it.
-cd "$(dirname "$0")" || exit 1
-echo "Canopy 徒長分析：啟動中，瀏覽器會自動開啟。使用期間請不要關閉這個視窗；關閉視窗即停止。"
-exec ./venv/bin/python app/launch.py --data ./data --open
+# When 更新 is pressed in the app, the app stops with exit code 75 and the new version waits in tools/update/src:
+# this script runs its install script and starts the app again on the same port.
+main() {
+  cd "$(dirname "$0")" || exit 1
+  echo "Canopy 徒長分析：啟動中，瀏覽器會自動開啟。使用期間請不要關閉這個視窗；關閉視窗即停止。"
+  set -- --open
+  while :; do
+    CANOPY_UPDATER=1 ./venv/bin/python app/launch.py --data ./data "$@"
+    code=$?
+    [ "$code" -eq 75 ] || exit "$code"
+    port="$(cat tools/update/port 2>/dev/null || echo 8710)"
+    echo
+    echo "Canopy：安裝新版中，請不要關閉這個視窗 ..."
+    if sh tools/update/src/packaging/install_unix.sh "$(pwd -P)"; then
+      echo "Canopy：新版已裝好，重新啟動中。瀏覽器裡的頁面會自己重新整理。"
+    else
+      echo "Canopy：更新沒有完成，改用原來的版本啟動。請把上面的文字複製下來，傳給實驗室。"
+    fi
+    rm -rf tools/update
+    set -- --after-update "$port"
+  done
+}
+main; exit
 STARTEOF
-chmod +x "$START"
+chmod +x "$START.new"
+mv -f "$START.new" "$START"
 
 # ---- 5. check that it imports, and record what was installed ----
 step 5/5 "檢查"

@@ -20,6 +20,8 @@ The Windows scripts have never run on Windows. The Mac double-click file has nev
 | `../install_mac.command`, `../install_windows.bat` | what a student double-clicks; they call the two scripts above. The `.bat` is ASCII + CRLF |
 | `../INSTALL.md` | student instructions (Traditional Chinese): download, install, start, update, remove, self-check |
 | `../.gitattributes` | keeps LF on `.sh` / `.command` / `.py` and stores `.bat` / `.ps1` byte for byte |
+| `../backend/update.py` | one-click update of an installed copy (v0.13): asks GitHub for the current version, downloads and checks the main-branch ZIP in `BASE/tools/update/src`, then stops the server with exit code 75. Active only when `launch.py` started the server; the lab server never contacts GitHub |
+| `start_windows.ps1` | Windows start-and-update loop, called by `BASE\Start Canopy.bat`. On exit code 75 it runs the downloaded copy's install script and starts the app again on the same port. The Mac / Linux loop is inside `Start Canopy.command`, which `install_unix.sh` writes |
 | `launcher.html` | the artifact page. Installed with Claude's "Install as app" it becomes the installer + launcher (uses the `desktop` capability with `full-access`) |
 | `build_bundle.py` | packs the program (no data) into `bundle.json` + `version.json` + `index.html` in the publish folder |
 
@@ -28,7 +30,9 @@ Layout on the user's computer: `~/CanopyApp/{app, data, venv, tools, logs, insta
 ## Release a new version
 
 GitHub (main channel): build the front end if it changed (`frontend/dist` is committed, so students need no Node), run the
-tests, commit, push. Students download the ZIP again and run the install file again (`INSTALL.md` section 4).
+tests, commit, push. Raise `APP_VERSION` in `backend/export.py`: copies from v0.13 on compare it with their own version
+and show 更新 in the page (one click: download, install, restart). Copies older than v0.13 download the ZIP again and run
+the install file again (`INSTALL.md` section 4). A push to `main` is what students get, so push only what is tested.
 
 Claude desktop launcher (optional):
 
@@ -49,6 +53,18 @@ mkdir -p ~/CanopyApp/app.new && tar -xzf canopy_app.tgz -C ~/CanopyApp/app.new
 sh ~/CanopyApp/app.new/packaging/install_unix.sh
 ~/CanopyApp/venv/bin/python ~/CanopyApp/app/launch.py --data ~/CanopyApp/data --open
 ```
+
+## What was tested: one-click update (2026-12-01, v0.13.0, on mpfi-linux1, Linux x86_64)
+
+- Install of the publishable files with `install_unix.sh` into an empty folder, started with the written
+  `Start Canopy.command`; update source = a local folder one version ahead (`CANOPY_UPDATE_VERSION_URL`,
+  `CANOPY_UPDATE_ZIP_URL`). Headless Chrome pressed 更新: 8 s later the same address served the new version, the page
+  reloaded by itself, `tools/update` was gone, no `app.old` / `app.copy`, `Start Canopy.command` replaced while running.
+- Failed install (a package that does not exist in the next version's `requirements.txt`): the install stopped at
+  step 3, the old version started again on the same port, the page said so, a marker file in `data/` was untouched.
+- Real addresses from the test install's Python: version lookup 0.5 s; ZIP download + unpack 2 s, all required files there.
+- `start_windows.ps1` and the changed `install_windows.ps1`: parsed with PowerShell 7.6.10, 0 errors. **Never executed.**
+- Not covered: any of it on macOS or Windows; a complete update from the real GitHub (needs a version after this one).
 
 ## What was tested (2026-12-01, on mpfi-linux1, Linux x86_64)
 

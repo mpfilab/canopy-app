@@ -259,3 +259,8 @@ h2.srch { margin:0 0 10px; font-size:16px; color:var(--accent); }
 /* v0.11 ANOVA panel */
 .anova h3 { margin:0 0 6px; font-size:15px; }
 table.pmat td, table.pmat th { text-align:center; padding:3px 8px; font-size:12px; }
+
+/* v0.13 one-click update of a local copy (UpdateBar.jsx) */
+.updbar { border-color:var(--accent); } .updbar .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+.updnote { cursor:pointer; }
+.updbar { margin-bottom:12px; }

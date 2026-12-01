@@ -11,7 +11,7 @@ published from):
 
 Packed: launch.py, requirements*.txt, VERSION, USER_GUIDE.md, README.md, backend/*.py, backend/tests (the self-check),
 frontend/dist (the built pages; no Node needed on the laptop), INSTALL.md, packaging/install_unix.sh,
-packaging/install_windows.ps1, packaging/record_install.py.
+packaging/install_windows.ps1, packaging/start_windows.ps1, packaging/record_install.py.
 Never packed: data/, logs/, node_modules, the image database, caches.
 """
 import base64
@@ -33,7 +33,7 @@ SKIP_DIRS = {"__pycache__", ".pytest_cache", "node_modules"}
 
 def members():
     yield from (ROOT / n for n in ("launch.py", "requirements.txt", "requirements.lock.txt", "USER_GUIDE.md", "README.md"))
-    yield from (ROOT / "packaging" / n for n in ("install_unix.sh", "install_windows.ps1", "record_install.py"))
+    yield from (ROOT / "packaging" / n for n in ("install_unix.sh", "install_windows.ps1", "start_windows.ps1", "record_install.py"))
     yield from (p for p in (ROOT / n for n in ("INSTALL.md",)) if p.exists())
     for top in ("backend", "frontend/dist"):
         for p in sorted((ROOT / top).rglob("*")):
