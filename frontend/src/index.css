@@ -252,6 +252,9 @@ h2.srch { margin:0 0 10px; font-size:16px; color:var(--accent); }
 .fcard .fimg { padding:0; border:0; background:#0a0f0c; border-radius:8px; overflow:hidden; cursor:pointer; min-height:60px; }
 .fcard .fimg img { width:100%; display:block; }
 .fcap { font-size:13px; line-height:1.45; }
+.fcard.picked { outline:2px solid var(--accent); outline-offset:-1px; }
+.fpick { float:right; font-size:12px; color:var(--muted); cursor:pointer; user-select:none; padding-left:8px; }
+.fpick input { accent-color:var(--accent); vertical-align:-2px; margin:0 2px 0 0; }
 
 /* v0.11 ANOVA panel */
 .anova h3 { margin:0 0 6px; font-size:15px; }

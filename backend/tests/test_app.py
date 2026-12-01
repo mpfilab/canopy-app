@@ -607,8 +607,11 @@ def test_frame_auto_seeds_and_plant_count(frame_exp):
     eid, fid, img, centres = frame_exp
     f = client.get(f"/api/exps/{eid}/frames/{fid}").json()
     assert f["size"] == [1200, 900] and f["meta"]["source"] == "name" and f["meta"]["light"] is None
-    # 2 and 3 are one blob, so the automatic count is one short: the app must not invent a split it cannot see
-    assert len(f["seeds"]) == 5 and f["summary"]["plants"] == [1, 2, 3, 4, 5]
+    # 2 and 3 are one blob (a leaf of 2 reaches 3). Since v0.12 the count comes from the peaks of the smoothed canopy,
+    # so both are found without being told the number (before: one seed per blob = 5, one short).
+    assert len(f["seeds"]) == 6 and f["summary"]["plants"] == [1, 2, 3, 4, 5, 6]
+    for s_, (cx, cy) in zip(f["seeds"], centres):
+        assert abs(s_["x"] - max(cx, 50)) < 40 and abs(s_["y"] - cy) < 40, (s_, cx, cy)
     f = client.patch(f"/api/exps/{eid}/frames/{fid}", json={"params": {"n_plants": 6}, "auto": True}).json()
     plants = {p["plant"]: p for p in f["result"]["plants"]}
     assert sorted(plants) == [1, 2, 3, 4, 5, 6]
@@ -928,3 +931,84 @@ def test_anova_in_api_and_excel(exp):
     assert {"ss_between", "df_within", "eta2", "levene_p", "tukey_significant"} <= set(x["omnibus_tests"].columns)
     assert {"trait", "a", "b", "diff", "p", "ci_low", "ci_high", "significant"} <= set(x["tukey_pairs"].columns) and "letters" in x["per_condition"].columns
     assert any("Tukey" in str(v) for v in x["how_measured"]["how_measured"])
+
+
+# ---------------- v0.12: batch / date / light for many frames at once ----------------
+def test_frame_meta_many_fills_light_once_and_continues_numbers():
+    import cv2
+    e = client.post("/api/exps", json={"name": "meta many"}).json()
+    eid, fids = e["id"], []
+    for k in range(3):                                   # three different photos of the same six plants
+        img = synthetic_frame()[0]
+        cv2.circle(img, (30 + 20 * k, 30), 3, GREEN, -1)   # a dot below speck_px: only makes the files differ
+        up = client.post(f"/api/exps/{eid}/frames", files=[("files", (f"shot_{k}.png", frame_png(img), "image/png"))],
+                         data={"paths": f"day1/shot_{k}.png"}).json()
+        fids.append(up[0]["id"])
+    client.patch(f"/api/exps/{eid}/frames/{fids[0]}", json={"params": {"n_plants": 6}, "auto": True})
+    for f in fids[1:]:
+        client.patch(f"/api/exps/{eid}/frames/{f}", json={"params": {"n_plants": 6}, "auto": True})
+    before = {f: client.get(f"/api/exps/{eid}/frames/{f}").json() for f in fids}
+    assert all(b["meta"]["light"] is None and sorted({s["plant"] for s in b["seeds"]}) == [1, 2, 3, 4, 5, 6] for b in before.values())
+
+    # light only: no pixel is reassigned (same areas), numbers stay, every chosen frame gets the label
+    r = client.post(f"/api/exps/{eid}/frames/meta", json={"ids": fids, "light": " A-1 ", "date": "2026-06-26"}).json()
+    assert len(r["changed"]) == 3 and r["unchanged"] == 0
+    for f in fids:
+        now = client.get(f"/api/exps/{eid}/frames/{f}").json()
+        assert now["meta"]["light"] == "A-1" and now["meta"]["date"] == "2026-06-26" and now["meta"]["source"] == "manual"
+        assert now["rev"] == before[f]["rev"] + 1 and now["result"]["plants"] == before[f]["result"]["plants"]
+    # the same values again: nothing is touched
+    r = client.post(f"/api/exps/{eid}/frames/meta", json={"ids": fids, "light": "A-1"}).json()
+    assert r["changed"] == [] and r["unchanged"] == 3
+
+    # running numbers within the same batch + date + light, in capture order: 1-6, 7-12, 13-18
+    r = client.post(f"/api/exps/{eid}/frames/meta", json={"ids": fids[::-1], "numbering": "continue"}).json()
+    assert len(r["changed"]) == 2 and r["unchanged"] == 1
+    got = [sorted({s["plant"] for s in client.get(f"/api/exps/{eid}/frames/{f}").json()["seeds"]}) for f in fids]
+    assert got == [[1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12], [13, 14, 15, 16, 17, 18]]
+    # a different light for one frame starts its own run
+    r = client.post(f"/api/exps/{eid}/frames/meta", json={"ids": fids, "light": "B-2", "numbering": "continue", "start_number": 3}).json()
+    assert [client.get(f"/api/exps/{eid}/frames/{f}").json()["meta"]["start_number"] for f in fids] == [3, 9, 15]
+
+    # a frame that was cut becomes out of date when its light changes; the cut-outs then carry the new label after re-cutting
+    client.post(f"/api/exps/{eid}/frames/{fids[0]}/cut")
+    assert not client.get(f"/api/exps/{eid}/frames/{fids[0]}").json()["summary"]["cut"]["stale"]
+    client.post(f"/api/exps/{eid}/frames/meta", json={"ids": [fids[0]], "light": "C-3"})
+    assert client.get(f"/api/exps/{eid}/frames/{fids[0]}").json()["summary"]["cut"]["stale"]
+    f = client.post(f"/api/exps/{eid}/frames/{fids[0]}/cut").json()
+    assert {c["condition"] for c in f["cut_images"]} == {"C-3"}
+
+    # nothing to change, no photo chosen, unknown photo, bad characters
+    assert client.post(f"/api/exps/{eid}/frames/meta", json={"ids": fids}).status_code == 400
+    assert client.post(f"/api/exps/{eid}/frames/meta", json={"ids": [], "light": "A-1"}).status_code == 400
+    assert client.post(f"/api/exps/{eid}/frames/meta", json={"ids": ["f9999"], "light": "A-1"}).status_code == 404
+    assert client.post(f"/api/exps/{eid}/frames/meta", json={"ids": fids, "light": "A/1"}).status_code == 400
+
+
+def test_frame_count_without_database_touching_plants_and_seedlings():
+    """Counting with n_plants = 0: touching large plants are told apart; a seedling made of loose leaves stays one."""
+    import cv2
+    import seg_frame
+    p = dict(seg_frame.DEFAULTS)
+    big = np.zeros((1600, 2000), np.uint8)                       # four rosettes, 2 x 2, each touching its neighbours
+    for cx, cy in [(520, 420), (1400, 420), (520, 1180), (1400, 1180)]:
+        cv2.circle(big, (cx, cy), 300, 255, -1)
+    cv2.ellipse(big, (960, 420), (220, 60), 0, 0, 360, 255, -1)      # leaves bridging the plants
+    cv2.ellipse(big, (520, 800), (60, 160), 0, 0, 360, 255, -1)
+    cv2.ellipse(big, (1400, 800), (60, 160), 0, 0, 360, 255, -1)
+    cv2.ellipse(big, (960, 1180), (220, 60), 0, 0, 360, 255, -1)
+    assert cv2.connectedComponents(big)[0] - 1 == 1                 # one blob: the old rule saw one plant
+    seeds = seg_frame.propose_seeds(big > 0, 0, p)
+    assert len(seeds) == 4
+    for (x, y), (cx, cy) in zip(seeds, [(520, 420), (1400, 420), (520, 1180), (1400, 1180)]):
+        assert abs(x - cx) < 120 and abs(y - cy) < 120
+    assert seeds == seg_frame.propose_seeds(big > 0, 4, p)          # the same seeds as when the count is given
+
+    small = np.zeros((1600, 2000), np.uint8)                     # six seedlings, each three loose leaves 20 px apart
+    centres = [(400, 400), (1000, 400), (1600, 400), (400, 1200), (1000, 1200), (1600, 1200)]
+    for cx, cy in centres:
+        for dx, dy in [(-34, 0), (34, 0), (0, 40)]:
+            cv2.ellipse(small, (cx + dx, cy + dy), (24, 14), 0, 0, 360, 255, -1)
+    assert cv2.connectedComponents(small)[0] - 1 == 18
+    assert len(seg_frame.propose_seeds(small > 0, 0, p)) == 6
+

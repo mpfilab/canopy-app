@@ -364,6 +364,15 @@ class FramePatch(BaseModel):
     hold: Optional[bool] = None
 
 
+class FrameMetaMany(BaseModel):
+    ids: List[str]
+    batch: Optional[str] = None      # None or "" = leave as it is
+    date: Optional[str] = None
+    light: Optional[str] = None
+    numbering: str = "keep"          # keep | continue (see frames.set_meta_many)
+    start_number: int = 1
+
+
 class FrameLayout(BaseModel):
     n_plants: int = 0
     order: str = seg_frame.DEFAULT_ORDER
@@ -401,6 +410,15 @@ def frame_layout_set(eid: str, body: FrameLayout):
     try:
         return _404(lambda: frames.set_layout(eid, body.n_plants, body.order, body.apply))
     except ValueError as ex:
+        raise HTTPException(400, str(ex))
+
+
+@app.post("/api/exps/{eid}/frames/meta")
+def frame_meta_many(eid: str, body: FrameMetaMany):
+    """Batch / date / light (and, optionally, running plant numbers) for many frames at once."""
+    try:
+        return _404(lambda: frames.set_meta_many(eid, body.ids, body.batch, body.date, body.light, body.numbering, body.start_number))
+    except (ValueError, TypeError) as ex:
         raise HTTPException(400, str(ex))
 
 

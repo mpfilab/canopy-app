@@ -1,7 +1,7 @@
 # Canopy 徒長分析（Canopy Elongation）
 
 從上方拍攝的植株照片，量出冠層的面積、形狀與徒長相關的數值，分組比較並輸出 Excel。
-由 MPFI 實驗室開發，後端是 Python（FastAPI、PlantCV、OpenCV），前端是 React。目前版本 v0.11.0。
+由 MPFI 實驗室開發，後端是 Python（FastAPI、PlantCV、OpenCV），前端是 React。目前版本 v0.12.0。
 
 狀態：**provisional**。數值的算法都寫在程式與說明裡，可以逐項核對，但還沒有經過實驗室的正式驗證流程；
 在自己電腦上安裝的方式（特別是 Windows）還在試用階段。

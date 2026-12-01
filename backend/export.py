@@ -12,7 +12,7 @@ from seg_single import FORMULAS_SINGLE, FLAG_DOCS, SEG_STEPS
 from seg_frame import FORMULAS_FRAME
 import frames
 
-APP_VERSION = "0.11.0"
+APP_VERSION = "0.12.0"
 
 
 def versions():

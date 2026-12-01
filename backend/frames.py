@@ -256,6 +256,7 @@ def update(eid, fid, seeds=None, params=None, meta=None, auto=False, renumber=Fa
     with store.lock(eid):
         rec = load(eid, fid)
         w, h = rec["size"]
+        numbers_changed = False                   # start number or numbering order changed: the labels must be redrawn
         if hold is not None:                      # "has a problem, do not cut yet": skipped by cut-all; nothing is recomputed
             rec["hold"] = bool(hold)
             if seeds is None and params is None and not meta and not auto and not renumber and regions is None:
@@ -267,6 +268,7 @@ def update(eid, fid, seeds=None, params=None, meta=None, auto=False, renumber=Fa
             if meta["order"] != rec["meta"].get("order"):
                 rec["meta"]["order"] = meta["order"]
                 renumber = renumber or not auto
+                numbers_changed = True
         if meta:
             old_start = int(rec["meta"].get("start_number") or 1)
             for k in ("batch", "date", "time", "light"):
@@ -280,6 +282,7 @@ def update(eid, fid, seeds=None, params=None, meta=None, auto=False, renumber=Fa
                 if not (1 <= n <= 200):
                     raise ValueError("起始株號要在 1–200 之間")
                 rec["meta"]["start_number"] = n
+                numbers_changed = numbers_changed or n != old_start
                 if not (auto or renumber or seeds is not None):          # keep the user's seeds, shift their numbers
                     for s in rec["seeds"] + rec.get("regions", []):
                         if s["plant"] > 0:
@@ -312,7 +315,52 @@ def update(eid, fid, seeds=None, params=None, meta=None, auto=False, renumber=Fa
         rec["edits"].append(dict(t=store.now(), action="auto_seeds" if auto else "update",
                                  n_seeds=len(rec["seeds"]), n_regions=len(rec.get("regions", [])), params=rec.get("params")))
         rec["edits"] = rec["edits"][-200:]
+        if seeds is None and params is None and regions is None and not (auto or renumber or numbers_changed):
+            # only batch / date / light changed: no pixel moves, so nothing is recomputed. rev still goes up, which
+            # marks cut-outs made before as out of date (their folder and group label come from these fields).
+            rec["rev"] = rec.get("rev", 0) + 1
+            _save(eid, rec)
+            return rec
         return _run(eid, rec, auto=auto)
+
+
+def set_meta_many(eid, ids, batch=None, date=None, light=None, numbering="keep", start_number=1):
+    """The same batch / date / light for many frames at once (the overview's "fill in once").
+    batch, date, light: None or "" = leave that field as it is on each frame.
+    numbering: "keep" = plant numbers stay as they are | "continue" = the chosen frames that end up with the same
+    batch + date + light are numbered one after the other in capture order (date, time, path): the first starts at
+    start_number, the next goes on where the one before ended (4 plants -> 1-4, then 5-8, ...).
+    Returns dict(changed=[frame summaries], unchanged=n). Frames that already have these values are not touched,
+    so their cut-outs do not become out of date."""
+    if numbering not in ("keep", "continue"):
+        raise ValueError("numbering 要是 keep / continue")
+    fields = {k: v.strip() for k, v in (("batch", batch), ("date", date), ("light", light)) if v is not None and str(v).strip()}
+    if not fields and numbering == "keep":
+        raise ValueError("沒有要改的內容：至少填一個欄位，或勾選株號接續")
+    if not ids:
+        raise ValueError("沒有選取照片")
+    if not (1 <= int(start_number) <= 200):
+        raise ValueError("起始株號要在 1–200 之間")
+    with store.lock(eid):
+        recs = [load(eid, i) for i in dict.fromkeys(ids)]            # KeyError = unknown frame
+        recs.sort(key=lambda r: (r["meta"].get("date") or "", r["meta"].get("time") or "", r["relpath"]))
+        nxt, changed, same = {}, [], 0
+        for rec in recs:
+            meta = {k: v for k, v in fields.items() if (rec["meta"].get(k) or "") != v}
+            if numbering == "continue":
+                key = tuple(fields.get(k) or rec["meta"].get(k) or "" for k in ("batch", "date", "light"))
+                start = nxt.get(key, int(start_number))
+                n = len({x["plant"] for x in rec["seeds"] + rec.get("regions", []) if x["plant"] > 0})
+                if start + max(n, 1) - 1 > 200:
+                    raise ValueError(f"株號接續編到超過 200（{rec['filename']}）：請分批選取")
+                nxt[key] = start + n
+                if start != int(rec["meta"].get("start_number") or 1):
+                    meta["start_number"] = start
+            if not meta:
+                same += 1
+                continue
+            changed.append(summary(update(eid, rec["id"], meta=meta), eid))
+        return dict(changed=changed, unchanged=same)
 
 
 def cut(eid, fid):

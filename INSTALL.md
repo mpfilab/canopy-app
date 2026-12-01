@@ -79,7 +79,7 @@ cd /d %USERPROFILE%\CanopyApp\app\backend
 ..\..\venv\Scripts\python.exe -X utf8 -m pytest tests -q -p no:cacheprovider
 ```
 
-最後一行應該是 `39 passed, 2 skipped`：表示這台電腦通過了和 4070 相同的那組檢查（用固定的測試照片比對預期數值）。
+最後一行應該是 `… passed, 2 skipped`，沒有 `failed`：表示這台電腦通過了和 4070 相同的那組檢查（用固定的測試照片比對預期數值）。
 被略過的 2 項用到的影像沒有放在公開的 repo，只在實驗室主機上執行。
 
 ## 遇到問題

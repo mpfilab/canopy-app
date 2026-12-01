@@ -32,14 +32,19 @@ import cv2
 import numpy as np
 
 DEFAULTS = dict(threshold=120, min_l=20, speck_px=60, n_plants=0, merge_px=40, sig_frac=0.05,
-                work_scale=0.5, edge_k=3.0, gap_px=60, snap_px=60, margin=30, edge_run=10, contact_px=20)
+                work_scale=0.5, edge_k=3.0, gap_px=60, snap_px=60, margin=30, edge_run=10, contact_px=20,
+                peak_sigma=0.6, peak_floor=2.0, peak_dist=2.0, peak_rel=0.3)
 
 FORMULAS_FRAME = {
     "threshold": "植株像素 = LAB a ≤ 閾值（綠色，預設 120）而且 LAB L ≥ min_l（去掉暗角的感光雜訊）。黑布背景的整張影像用 120：115 會漏掉偏白的葉脈、葉柄和很暗的小苗 / plant pixels: green and not almost black",
     "speck_px": "小於這個像素數的碎點丟掉 / pieces smaller than this are dropped",
-    "n_plants": "這張照片有幾株；只用在自動找中心點。0 = 自動（有幾團夠大的就算幾株；葉片相接時會少算，要自己填）/ plants in the photo, only used to propose the seeds; 0 = one per sizeable blob",
-    "seeds_auto": "自動中心點：間距 < merge_px 的碎片先併成一團；面積 ≥ 最大團 × sig_frac 的團各算一株；團數不夠時把最大的團用 k-means 分開；"
-                  "中心點放在該群重心附近最厚的地方 / blobs -> one seed each; too few blobs -> the largest are split by k-means",
+    "n_plants": "這張照片有幾株；只用在自動找中心點。0 = 自動：先分團，再看每一團的冠層有幾個「密集的中心」（見 seeds_auto）。"
+                "葉片大面積重疊、或一株特別小時仍可能數錯，數錯就自己填株數 / plants in the photo, only used to propose the seeds; 0 = counted automatically",
+    "seeds_auto": "自動中心點：間距 < merge_px 的碎片先併成一團；面積 ≥ 最大團 × sig_frac 的團至少算一株。"
+                  "株數自動時：把植株像素模糊成「冠層密度」（高斯模糊，σ = max(peak_sigma × 最厚處的半寬, peak_floor × merge_px)），"
+                  "密度的局部高點（彼此相距 ≥ peak_dist × σ、高度 ≥ 最高點 × peak_rel）各算一株，所以葉片相接的幾株也分得開；"
+                  "一團裡有幾個高點就用 k-means 分成幾群。有填株數時：團數不夠就把最大的團用 k-means 分開。"
+                  "中心點放在該群重心附近最厚的地方 / one seed per blob; a blob holds as many plants as its smoothed canopy has peaks",
     "assign": "每個植株像素歸給「沿著植株像素走過去成本最低」的中心點；每走一個像素的成本 = 1 + edge_k × 邊緣強度（0–1），"
               "所以穿過兩片重疊葉片之間暗線的路徑比較貴 / cheapest path through plant pixels, edges cost more",
     "gap_px": "中心點走不到的碎片：離最近的植株 ≤ 這麼多像素就併入那一株，否則不歸給任何一株（灰色，不切出）/ loose pieces join the nearest plant within this gap",
@@ -72,6 +77,27 @@ def _thickest_near(dt, ys, xs, cy, cx):
     return int(xs[k]), int(ys[k])
 
 
+def _peaks_per_blob(small, joined_labels, dt, blobs, p, s):
+    """How many plants each blob holds when the count is not given: the peaks of the smoothed canopy.
+    Lettuce that touches its neighbours forms one blob, but each plant is still a dense disc of leaves: blurring the
+    plant pixels with a Gaussian about as wide as the thickest part of a plant leaves one hill per plant.
+        sigma = max(peak_sigma x D, peak_floor x merge_px)    D = largest distance-to-background in the photo
+        a peak counts when it is >= peak_rel x the highest peak and >= peak_dist x sigma from a higher one
+    The floor keeps seedlings (several small leaves each) from being counted leaf by leaf: with a blur wider than a
+    seedling every blob has at most one peak, i.e. one plant per blob as before.
+    Checked on 88 instrument frames with the plant count from the lab database (2026-06-02 ... 06-30, 2-6 plants):
+    right count in 85 (one-per-blob: 62); the 40 frames of large touching plants: 40 (one-per-blob: 18).
+    Within peak_sigma 0.5-0.8, peak_floor 1.6-3.0, peak_dist 1.5-2.5 the score stays 83-85."""
+    from skimage.feature import peak_local_max
+    d_max = max(float(dt[joined_labels == b].max()) for b in blobs)
+    sigma = max(float(p["peak_sigma"]) * d_max, float(p["peak_floor"]) * float(p["merge_px"]) * s)
+    dens = cv2.GaussianBlur(small.astype(np.float32), (0, 0), sigma)
+    pk = peak_local_max(dens, min_distance=max(1, int(round(float(p["peak_dist"]) * sigma))),
+                        threshold_rel=float(p["peak_rel"]), exclude_border=False)
+    inside = [int(joined_labels[y, x]) for y, x in pk]
+    return [inside.count(b) for b in blobs]
+
+
 def propose_seeds(mask, n_plants, p):
     """[(x, y)] in reading order; fewer than n_plants when the photo has fewer plants."""
     h, w = mask.shape
@@ -79,22 +105,23 @@ def propose_seeds(mask, n_plants, p):
     small = cv2.resize(mask.astype(np.uint8) * 255, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) > 0     # any plant pixel in the cell
     k = max(1, int(round(float(p["merge_px"]) * s)))
     joined = cv2.dilate(small.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
-    n, cl, _, _ = cv2.connectedComponentsWithStats(joined, 8)
-    cl = np.where(small, cl, 0)
+    n, joined_labels, _, _ = cv2.connectedComponentsWithStats(joined, 8)
+    cl = np.where(small, joined_labels, 0)
     areas = np.bincount(cl.ravel(), minlength=n)[1:]
     if not len(areas) or areas.max() == 0:
         return []
     order = np.argsort(-areas)
     sig = [int(i) + 1 for i in order if areas[i] >= float(p["sig_frac"]) * areas.max()]
-    n_plants = int(n_plants) if int(n_plants) > 0 else len(sig)      # 0 = as many as there are sizeable blobs
-    if len(sig) >= n_plants:
-        share = {b: 1 for b in sig[:n_plants]}
+    dt = cv2.distanceTransform(small.astype(np.uint8), cv2.DIST_L2, 3)
+    if int(n_plants) <= 0:                               # count the plants: every sizeable blob holds at least one
+        share = {b: max(1, k) for b, k in zip(sig, _peaks_per_blob(small, joined_labels, dt, sig, p, s))}
+    elif len(sig) >= int(n_plants):
+        share = {b: 1 for b in sig[:int(n_plants)]}
     else:                                                # too few blobs: the largest hold several plants
         share = {b: 1 for b in sig}
-        for _ in range(n_plants - len(sig)):
+        for _ in range(int(n_plants) - len(sig)):
             b = max(share, key=lambda q: areas[q - 1] / (share[q] + 1))
             share[b] += 1
-    dt = cv2.distanceTransform(small.astype(np.uint8), cv2.DIST_L2, 3)
     seeds = []
     for b, kk in share.items():
         ys, xs = np.nonzero(cl == b)
