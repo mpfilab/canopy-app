@@ -22,3 +22,4 @@ venv/
 # screenshots of the lab's data and the internal work log: lab server only
 /docs/
 /DEVLOG.md
+local.env

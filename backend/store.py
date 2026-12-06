@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from seg_single import DEFAULTS, segment_single, included_mask, draw_overlay
-from traits import traits_from_mask, draw_measure
+from traits import traits_from_mask, draw_measure, NEW_V015
 import naming
 
 ROOT = Path(os.environ.get("CANOPY_DATA", Path(__file__).resolve().parent.parent / "data")) / "experiments"
@@ -246,17 +246,27 @@ def _render(eid, rec, img, regions, info):
     vw = draw_overlay(img, regions, info, max_side=1400, labels=True)
     cv2.imwrite(str(img_path(eid, rec["id"], "view.jpg")), vw, [cv2.IMWRITE_JPEG_QUALITY, 85])
     ms = draw_measure(img, included_mask(regions, info), max_side=1400)
-    cv2.imwrite(str(img_path(eid, rec["id"], "measure.jpg")), ms, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    cv2.imwrite(str(img_path(eid, rec["id"], MEASURE_FILE)), ms, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    img_path(eid, rec["id"], "measure.jpg").unlink(missing_ok=True)          # picture of an older version
+
+
+# The measurement picture gained the ellipse and the longest path in v0.15: a new file name, so pictures drawn by
+# older versions are drawn again on first request (the old file is removed then).
+MEASURE_FILE = "measure2.jpg"
+MEASURE_KINDS = ("measure.jpg", MEASURE_FILE)
 
 
 def ensure_derived(eid, rec, kind):
-    """Older records lack measure.jpg (before v0.2) or crop.jpg (before v0.3): draw on first request."""
+    """Pictures that older records lack (measure before v0.2 and its v0.15 form, crop.jpg before v0.3): draw on first request."""
+    if kind in MEASURE_KINDS:
+        kind = MEASURE_FILE
     p = img_path(eid, rec["id"], kind)
     if not p.exists() and rec.get("regions"):
         img = read_image(original_file(eid, rec))
         regions = cv2.imread(str(img_path(eid, rec["id"], "regions.png")), cv2.IMREAD_UNCHANGED).astype(np.int32)
-        if kind == "measure.jpg":
+        if kind == MEASURE_FILE:
             out = draw_measure(img, included_mask(regions, rec["regions"]), max_side=1400)
+            img_path(eid, rec["id"], "measure.jpg").unlink(missing_ok=True)
         else:
             out = draw_crop(img, regions, rec["regions"])
         cv2.imwrite(str(p), out, [cv2.IMWRITE_JPEG_QUALITY, 85])
@@ -267,6 +277,40 @@ def _measure(rec, img, regions, info):
     m = included_mask(regions, info)
     rec["traits"] = traits_from_mask(img[..., :3], m)
     rec["cut_included"] = bool(any(r["included"] and r.get("cut") for r in info))
+
+
+def needs_upgrade(rec):
+    """Measured by an older version: has traits but lacks the values added later."""
+    t = rec.get("traits")
+    return bool(t) and any(k not in t for k in NEW_V015)
+
+
+def upgrade_traits(eid):
+    """Fill in the values added in a newer version for plants measured before, from the stored outline (the plant is
+    not segmented again, so nothing a person confirmed or edited changes). Returns the number of plants measured."""
+    n = 0
+    with lock(eid):
+        for rec in list_imgs(eid):
+            if not needs_upgrade(rec):
+                continue
+            try:
+                img = read_image(original_file(eid, rec))
+                regions = cv2.imread(str(img_path(eid, rec["id"], "regions.png")), cv2.IMREAD_UNCHANGED)
+                if regions is None:
+                    continue
+                old = rec["traits"]
+                _measure(rec, img, regions.astype(np.int32), rec["regions"])
+                if rec["traits"]:
+                    rec["traits"] = dict(rec["traits"], **{k: old[k] for k in old if k not in NEW_V015 and k in rec["traits"] and old[k] is not None})
+                else:
+                    rec["traits"] = old
+                rec["cut_included"] = rec.get("cut_included") or bool((rec.get("meta") or {}).get("frame_touches"))
+                rec["rev"] = rec.get("rev", 0) + 1
+                save_img(eid, rec)
+                n += 1
+            except Exception:
+                continue
+    return n
 
 
 def process(eid, rec):

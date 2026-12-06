@@ -186,9 +186,36 @@ def test_folder_paths_grouping_and_duplicates():
     assert client.get(f"/api/exps/{eid}").json()["conditions"] == ["L01", "L02"]
     # measurement picture and plant close-up exist for every image
     for u in up:
-        for kind in ("measure.jpg", "crop.jpg"):
+        for kind in ("measure.jpg", "measure2.jpg", "crop.jpg"):          # measure.jpg: the name before v0.15, same picture
             r = client.get(f"/api/exps/{eid}/images/{u['id']}/{kind}")
             assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg", kind
+    # a picture drawn by an older version is drawn again (with the ellipse and the longest path) and the old file removed
+    import store
+    new, old = store.img_path(eid, up[0]["id"], "measure2.jpg"), store.img_path(eid, up[0]["id"], "measure.jpg")
+    new.rename(old)
+    assert client.get(f"/api/exps/{eid}/images/{up[0]['id']}/measure2.jpg").status_code == 200 and new.exists() and not old.exists()
+
+
+def test_measurement_picture_draws_what_is_measured():
+    """The lines of the picture are the shapes the numbers come from: ellipse axes and longest path equal the values."""
+    import numpy as np, cv2, traits
+    m = np.zeros((400, 600), np.uint8)
+    cv2.ellipse(m, (300, 200), (220, 70), 25, 0, 360, 1, -1)              # long axis 440, short 140, turned 25 degrees
+    cv2.circle(m, (120, 330), 30, 1, -1)                                 # a lobe, so the shape is not a plain ellipse
+    bgr = np.dstack([m * 60, m * 160, m * 60]).astype(np.uint8)
+    t, g = traits.traits_from_mask(bgr, m), traits.geometry(m)
+    assert sorted(round(float(a), 2) for a in g["ellipse"][1]) == [t["ellipse_minor"], t["ellipse_major"]]
+    assert round(g["path"][2], 2) == t["longest_path"] and t["longest_path"] > t["ellipse_minor"]
+    plain = np.zeros((400, 600), np.uint8)                               # a plain ellipse: the drawn long axis lies along it
+    cv2.ellipse(plain, (300, 200), (220, 70), 25, 0, 360, 1, -1)
+    (ex, ey), axes, ang = traits.geometry(plain)["ellipse"]
+    k = int(np.argmax(axes)); along = ang + (0 if k == 0 else 90)        # the direction draw_measure uses for the axis called "a"
+    assert abs(((along - 25 + 90) % 180) - 90) < 2 and abs(axes[k] - 440) < 6 and abs(axes[1 - k] - 140) < 6
+    pic = traits.draw_measure(np.dstack([bgr, m * 255]).astype(np.uint8), m)
+    blue = (np.abs(pic.astype(int) - np.array(traits.C_ELLIPSE)).sum(axis=2) < 60).sum()
+    orange = (np.abs(pic.astype(int) - np.array(traits.C_PATH)).sum(axis=2) < 60).sum()
+    assert blue > 500 and orange > 300
+    assert traits.draw_measure(np.dstack([bgr, m * 255]).astype(np.uint8), np.zeros_like(m)).shape == pic.shape   # empty mask: plain picture
 
 
 def test_crop_is_centred_on_the_included_plant(exp):

@@ -91,8 +91,9 @@ def letter_display(order, differ):
 MAX_DUNNETT = 40      # more groups than this takes minutes (36 groups ≈ 3 s, 60 ≈ 11 s) and no plot can show them
 
 
-def compare(groups, control=None):
-    """groups: {condition: [values]} in display order. Returns rows + omnibus tests."""
+def compare(groups, control=None, posthoc=True):
+    """groups: {condition: [values]} in display order. Returns rows + omnibus tests.
+    posthoc=False leaves out the pairwise tests (Tukey HSD, Dunnett), which take most of the time with many groups."""
     rows = []
     for c, v in groups.items():
         rows.append(dict(condition=c, **describe(v), diff_pct=None, p_dunnett=None,
@@ -120,7 +121,9 @@ def compare(groups, control=None):
             except Exception as ex:
                 omni["shapiro"] = dict(error=str(ex))
             names = list(usable)
-            if len(names) > MAX_TUKEY:
+            if not posthoc:
+                omni["tukey_skipped"] = "這個數值在整批匯出時只做 ANOVA，沒有做兩兩比較；要看請在 app 的「④ 比較」選這個指標。 / pairwise tests not run for this value in the bulk export."
+            elif len(names) > MAX_TUKEY:
                 omni["tukey_skipped"] = (f"一次比較 {len(names)} 個條件，超過 {MAX_TUKEY} 個，沒有做兩兩比較和分群字母；請用「快速選擇」縮小範圍。"
                                          f" / Tukey skipped: more than {MAX_TUKEY} conditions selected.")
             else:
@@ -153,7 +156,9 @@ def compare(groups, control=None):
         for r in rows:
             if r["mean"] is not None and cm:
                 r["diff_pct"] = (r["mean"] - cm) / cm * 100
-        if len(others) > MAX_DUNNETT:
+        if not posthoc:
+            omni["dunnett_skipped"] = "整批匯出時沒有做 Dunnett 檢定；要看請在 app 的「④ 比較」選這個指標。 / Dunnett not run for this value in the bulk export."
+        elif len(others) > MAX_DUNNETT:
             omni["dunnett_skipped"] = (f"一次比較 {len(others) + 1} 個條件，超過 {MAX_DUNNETT} 個，沒有做 Dunnett 檢定；"
                                        "請用「快速選擇」縮小到某一天、某一批或某一種光照。"
                                        f" / Dunnett skipped: more than {MAX_DUNNETT} conditions selected.")

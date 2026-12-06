@@ -28,14 +28,20 @@ export function Tile({ eid, img, selected, onClick, showCheck }) {
 
 // A row of plant close-ups (crop.jpg = cropped to the counted plant, outline drawn).
 // imgs: [{id, rev, label, sub, flagged, lowerBound}] ; onOpen(index)
-export function PlantStrip({ eid, imgs, onOpen }) {
+// onExclude(im): shows a small button on every thumb that leaves the plant out; onRestore(im): the strip lists plants
+// that were left out, each with a button that puts it back.
+export function PlantStrip({ eid, imgs, onOpen, onExclude, onRestore }) {
   if (!imgs.length) return <p className="muted small">（沒有照片）</p>
   return (
     <div className="strip">
-      {imgs.map((im, k) => <button key={im.id} className={`pthumb ${im.flagged ? 'flag' : ''} ${im.lowerBound ? 'lowb' : ''}`} onClick={() => onOpen(k)} title={im.title || im.label}>
-        <img loading="lazy" src={imgUrl(eid, im.id, 'crop.jpg', im.rev)} alt={im.label} />
-        <span className="plab">{im.label}</span>{im.sub != null && <span className="psub">{im.sub}</span>}
-      </button>)}
+      {imgs.map((im, k) => <div key={im.id} className="pwrap">
+        <button className={`pthumb ${im.flagged ? 'flag' : ''} ${im.lowerBound ? 'lowb' : ''} ${onRestore ? 'out' : ''}`} onClick={() => onOpen?.(k)} title={im.title || im.label}>
+          <img loading="lazy" src={imgUrl(eid, im.id, 'crop.jpg', im.rev)} alt={im.label} />
+          <span className="plab">{im.label}</span>{im.sub != null && <span className="psub">{im.sub}</span>}
+        </button>
+        {onExclude && <button className="pout" onClick={() => onExclude(im)} title="這一株不算：從比較和 Excel 裡拿掉（可以復原）" aria-label={`不算 ${im.label}`}>✕ 不算</button>}
+        {onRestore && <button className="pout back" onClick={() => onRestore(im)} title="放回來，重新算進去">↩ 放回</button>}
+      </div>)}
     </div>
   )
 }

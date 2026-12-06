@@ -1,10 +1,11 @@
 import { useEffect } from 'react'
+import { EccentricityFigure, ColourFigure, SpectrumFigure, BandStrip } from './GuideFigures.jsx'
 
 // In-app user guide + methods. Trait / flag / segmentation texts come from the API (/api/meta),
 // the same source as the Excel how_measured sheet, so the two cannot drift apart.
 const TOC = [
   ['quick', '快速開始'], ['photos', '照片要準備成什麼樣子'], ['seg', '電腦怎麼找植株'], ['flags', '黃框是什麼意思'],
-  ['traits', '每個數值怎麼量'], ['stats', '統計怎麼算、要注意什麼'], ['scale', '比例尺：把像素換成公分'], ['excel', 'Excel 各分頁'], ['library', '影像資料庫與自動標記'], ['tray', '整盤模式'], ['frames', '整張切株：從原始照片切出每一株'],
+  ['traits', '每個數值怎麼量'], ['stats', '統計怎麼算、要注意什麼'], ['scale', '比例尺：把像素換成公分'], ['excel', 'Excel 各分頁'], ['library', '影像資料庫與自動標記'], ['tray', '整盤模式'], ['frames', '整張切株：從原始照片切出每一株'], ['spectral', '反射光譜與光譜指數'], ['harvest', '採收紀錄、好／不好與資料包'],
 ]
 
 export default function Guide({ meta, anchor, back }) {
@@ -58,14 +59,19 @@ export default function Guide({ meta, anchor, back }) {
 
       <section className="card" id="g-traits">
         <h2>5 · 每個數值怎麼量</h2>
-        <p>所有數值都只用「算進這株」的區塊（圈選圖上的綠色）計算。面積、凸包、周長、寬、高用 PlantCV 4.11 的 <code>analyze.size</code>，和整盤模式定義相同。單張檢視的「量測方式」分頁會把這些線畫在每一張照片上。</p>
+        <p>所有數值都只用「算進這株」的區塊（圈選圖上的綠色）計算。面積、凸包、周長、寬、高、最長跨距、橢圓長短軸和離心率都用 PlantCV 4.11 的 <code>analyze.size</code>，和整盤模式定義相同。單張檢視的「量測方式」分頁會把這些線畫在每一張照片上，線旁的數字就是那一株的數值（像素）。</p>
         <div className="figrow">
-          <figure className="fig"><img src="/guide/measure_elongated.jpg" width={656} height={525} alt="細長植株的量測圖" />
-            <figcaption>細長、鬆散的植株：面積 106,449 px、凸包 152,017 px → 緊密度 <b>0.70</b></figcaption></figure>
-          <figure className="fig"><img src="/guide/measure_compact.jpg" width={730} height={820} alt="緊密植株的量測圖" />
-            <figcaption>緊密的大株：面積 459,196 px、凸包 580,439 px → 緊密度 <b>0.79</b></figcaption></figure>
+          <figure className="fig"><img src="/guide/measure_elongated.jpg" width={704} height={573} alt="細長植株的量測圖" />
+            <figcaption>細長、鬆散的植株：面積 106,449 px、凸包 152,017 px → 緊密度 <b>0.70</b>；橢圓 552 × 317 → 離心率 <b>0.82</b>；最長跨距 568</figcaption></figure>
+          <figure className="fig"><img src="/guide/measure_compact.jpg" width={654} height={820} alt="緊密植株的量測圖" />
+            <figcaption>緊密的大株：面積 459,196 px、凸包 580,439 px → 緊密度 <b>0.79</b>；橢圓 822 × 761 → 離心率 <b>0.38</b>；最長跨距 898</figcaption></figure>
         </div>
-        <p className="legendline"><span className="sw g" />綠色填色 = 面積（數像素） <span className="sw m" />洋紅線 = 凸包 <span className="sw w" />白線 = 周長 <span className="sw y" />黃框 = 寬（W）、高（H）</p>
+        <p className="legendline"><span className="sw g" />綠色填色 = 面積（數像素） <span className="sw m" />洋紅線 = 凸包 <span className="sw w" />白線 = 周長 <span className="sw y" />黃框 = 寬（W）、高（H）<br /><span className="sw b" />藍色橢圓 = 貼合輪廓的橢圓，a 長軸、b 短軸 <span className="sw l" />橘線 = 最長跨距（L），白點 = 重心</p>
+        <h3>離心率的數字長什麼樣子</h3>
+        <EccentricityFigure />
+        <h3>顏色的五個數值</h3>
+        <ColourFigure />
+        <h3>每個數值的定義</h3>
         <div className="traitcards">{(meta?.traits ?? []).map(k => { const d = T[k]; return d && <div key={k} className="tcard">
           <h3>{d.zh} <span className="muted">{d.en}</span> <code>{k}</code></h3>
           <p className="small muted">單位：{d.unit}</p>
@@ -113,6 +119,7 @@ export default function Guide({ meta, anchor, back }) {
           <li><code>how_measured</code>：每個數值怎麼量（就是第 5 節）。<code>segmentation</code>：電腦怎麼找植株、黃框規則、參數。</li>
           <li><code>parameters</code>、<code>image_parameters</code>：實驗設定、軟體版本、每張照片實際用的參數。</li>
           <li><code>manual_edits</code>：每一次人工點擊與修改。<code>skipped</code>：沒納入分析的照片與原因。</li>
+          <li>填了定植日的批次，<code>per_plant</code> 多一欄 <code>day</code>（日齡）；匯入採收表之後再多 <code>harvest_…</code>（採收數值）、<code>grade</code>（good／not_good）和 <code>grade_raw</code>（表裡的原文）。這些欄不做檢定。</li>
         </ul>
       </section>
 
@@ -165,6 +172,58 @@ export default function Guide({ meta, anchor, back }) {
           <li><b>顏色閾值</b>：只算綠色像素（LAB a ≤ 120，可在頁面上調）。很白的葉柄和很暗的陰影可能沒算進去；小苗的照片特別暗時，把閾值調高到 122–124 再按「重新自動找中心點」；和儀器輸出的遮罩不完全一樣，兩種來源的數值不要混在同一個比較裡。</li>
           <li><b>重新切出</b>會取代這張照片之前切出的植株，它們在「單株」的確認和分組標記要重做。</li>
           <li>Excel 的 <code>frames</code> 分頁記錄每張照片的中心點、參數、相接的植株；<code>per_plant</code> 的 <code>frame_file</code>、<code>frame_bbox</code> 記錄每株是從哪張照片的哪個位置切的。</li>
+        </ul>
+      </section>
+
+      <section className="card" id="g-spectral">
+        <h2>反射光譜與光譜指數</h2>
+        <p>多光譜儀器每次拍攝除了彩色照片，還有 16 張波段照片（<code>…__L405.png</code> 到 <code>…__L980.png</code>），和彩色照片是同一個像素格。「整張切株」上傳儀器的整個資料夾時，波段照片會一起上傳；切株時，每一株多存一份 16 個波段的切圖，並算出各波段反射率和光譜指數。</p>
+        <p><b>沒有光譜？</b>多半是上傳的資料夾裡只有彩色照片（例如只複製了彩色照片的備份）。把儀器上含波段照片的整個資料夾再放一次就會補上：波段照片照檔名開頭的拍攝時間對到彩色照片，資料夾名稱不同也對得上；彩色照片不會重複，已經切好的植株會自動補算。</p>
+        <SpectrumFigure bands={meta?.spectral?.bands ?? []} />
+        <ul className="dots">
+          <li><b>看</b>：單株大圖的「波段」分頁（16 張切圖＋數值）；「④ 比較」的指標選單和「看光譜」。</li>
+          <li><b>下載</b>：「整張切株 → c」的「連同每株的波段切圖一起下載」。每一株有彩色 PNG、遮罩、每個波段一張 16-bit PNG；植株以外是 0，<b>每個波段同一個刻度：像素值 ÷ 655.2 = 反射率(%)</b>。</li>
+          <li><b>釋放空間</b>：切好之後，整張的波段原檔可以一鍵刪除（同一頁）。每一株的數值和波段切圖會留著；原檔刪掉的照片要重新切株時，得重新上傳波段照片。</li>
+          <li><b>假色圖</b>：「波段」分頁上面的選單可以改看某一個指數或波段畫在植株上的樣子（深紫 = 低，黃 = 高；色階是這一株自己的範圍）。指數表數字後面的 ± 是這一株像素之間的標準差。</li>
+          <li><b>只做分析</b>：把下載的切圖 ZIP 拖進「① 照片來源 → 單株照片」，就能在另一個實驗或另一台電腦直接分析，不需要整張的大檔；處理、日期、株號和光譜都會帶入。</li>
+          <li><b>反射率怎麼換算</b>：每張波段 PNG 的檔頭記著有效位元數（sBIT，11 或 12），拍攝程式每次、每個波段各自決定。<span className="formula">反射率(%) = 16-bit 值 ÷ 2^(16 − sBIT) ÷ 4095 × 100</span>。所以<b>一定要用儀器輸出的原始檔</b>，另存或轉檔會把檔頭弄丟（app 會拒收）。</li>
+          <li><b>用哪些像素</b>：彩色照片切出這一株的那些像素，去掉最外圈一個像素（邊緣的像素混到背景）。很小的苗去掉一圈會剩不到六成，就不去。</li>
+          <li><b>和廠商軟體的差別</b>：同一次拍攝，app 的反射率比廠商高 1–5%（一般植株）到約 10%（小苗），因為廠商把邊緣像素也算進去。app 的數值和廠商 Excel 的數值不要混在一起比。</li>
+          <li><b>過曝</b>：某一株在某個波段有超過 1% 的像素達到 16-bit 上限時，該波段的反射率和用到它的指數留空，Excel 的 <code>spectral_dropped_bands</code> 會列出波長。</li>
+          <li>100% 對應儀器拍攝時的白色參考；這一點沒有另外用標準板查證。</li>
+        </ul>
+        <h3>指數公式：預設是 PlantCV 的定義，可以自己改</h3>
+        <p>內建的指數是 PlantCV 4.11.3 <code>spectral_index</code> 模組的定義（app 的測試會逐一和 PlantCV 的函式比對），不是儀器廠商的公式檔。算式用標稱波長寫（R800 = 800 nm 的反射率，0–1）；儀器沒有剛好的波段時用最近的，但只在相差不超過容許波長差（預設 10 nm）時才算，差太多就不提供。每個像素先算，再對整株取平均。下面每張卡片的色條是光譜（藍、綠、紅、紅邊、近紅外），大的白點是這個指數用到的波段，小灰點是儀器的其他波段。</p>
+        <p>在「④ 比較與匯出」指標下面的「✎ 指數公式」可以新增自己的算式、修改或刪除內建的、還原、匯出整份公式檔。修改存在這台電腦；匯出的公式檔放進 app 的下一次更新，所有人就會用同一份。</p>
+        <div className="traitcards">{(meta?.spectral?.indices ?? []).map(k => { const d = meta.spectral.docs[k]; return d && <div key={k} className="tcard">
+          <h3>{d.zh} <code>{k}</code></h3>
+          <p><span className="k">代表什麼</span>{d.meaning}</p>
+          <p className="formula">{d.formula}</p>
+          <BandStrip bands={meta.spectral.bands} used={d.bands} />
+          {d.caveat && <p><span className="k">注意</span>{d.caveat}</p>}</div> })}</div>
+        <p className="small">這台儀器沒有夠近的波段、所以沒有提供的指數：{Object.entries(meta?.spectral?.docs ?? {}).filter(e => !e[0].startsWith('refl_') && !(meta.spectral.indices || []).includes(e[0])).map(e => e[1].zh).join('、') || '（無）'}。
+          各波段反射率的欄位是 <code>refl_405</code> … <code>refl_980</code>（單位 %）。</p>
+      </section>
+
+      <section className="card" id="g-harvest">
+        <h2>採收紀錄、好／不好與資料包</h2>
+        <p>照片只知道植株每一天長什麼樣子。要讓模型學會「看一張冠層照片或幾個波段，就說這一株長得好不好」，每一張照片都要帶著兩件照片裡沒有的事：這一株<b>當時幾天大</b>，以及它<b>後來採收時的結果</b>。「⑤ 採收與資料包」就是把這兩件事接上去。</p>
+        <ul className="dots">
+          <li><b>日齡</b>：每一批填一個定植日（或播種日、實驗開始日），日齡 = 拍照日期 − 那一天。同樣的面積，第 10 天和第 20 天代表的意思完全不同；不同批次也要靠日齡才對得起來。</li>
+          <li><b>採收表</b>：一列一株，用 批次＋處理＋株號 對到照片（和「比時間」用的是同一把鑰匙，所以每次拍照的順序要相同）。可以上傳自己的 Excel／CSV 再指出每一欄是什麼，也可以下載已列好每一株的空白表來填。名稱寫法不同沒關係（A1、a-1、A-01 都是 A-1）；名稱完全不同時（表裡是 Light01、照片是 A-1），匯入後逐一指出哪個是哪個，app 只會依順序先猜、不會自己套用。對不到的列會列出原因，不會默默丟掉。</li>
+          <li><b>好／不好</b>：可以用表裡自己評的，或訂門檻讓 app 算（每一項都成立才算好，例如 鮮重 ≥ 某個數 而且 莖長 ≤ 某個數）。需要的數值沒填的植株是「不知道」，不會被當成不好。</li>
+          <li><b>光條件</b>（選填）：每個批次＋處理的燈怎麼設（各色光的光量、每天照光幾小時），一格一格填或從 Excel 貼上；app 算出總光量和日累積光量。處理的名稱常常只是層架的名稱，同一個名稱在下一批可以是另一種光，所以要比光條件得靠這張表。app 本身不帶任何光配方。</li>
+          <li><b>資料包</b>：一個 ZIP。<code>plants.csv</code> 每一株、每一個日期一列（冠層數值、光譜、日齡，再接採收數值和評級）；<code>harvest.csv</code> 每一株一列；<code>columns.csv</code> 解釋每一欄；<code>README.txt</code> 寫明評級規則和使用時要注意的事；可以連每一株的影像、遮罩和波段切圖一起附上。</li>
+        </ul>
+        <h3>這份資料能回答什麼、不能回答什麼</h3>
+        <ul className="dots">
+          <li><b>能</b>：某一天的冠層或光譜數值，和「這一株後來被評為好或不好」有沒有關係、最早哪一天看得出來。</li>
+          <li><b>答案是實驗室的判斷</b>：好／不好不是量出來的。換一個人評、換一組門檻，答案就不同；所以規則會寫進每一份匯出檔，請不要拿掉。</li>
+          <li><b>鮮重高不等於長得好</b>：徒長的植株可以很重。只用鮮重當答案，模型會把徒長學成「好」。</li>
+          <li><b>同一株的每一天都帶同一個答案</b>：它說的是「這一株後來好不好」，不是「這一天看起來好不好」。早期的照片本來就可能看不出來。</li>
+          <li><b>切訓練／測試資料要以植株為單位，最好以批次為單位</b>：同一株不同天的列非常像，隨機以列切會讓測試分數虛高。</li>
+          <li><b>每個處理只有一層架</b>：模型可能學到的是「哪一層架」而不是「長得好不好」。要換一批沒看過的資料驗證才算數；目前只有兩批。</li>
+          <li><b>不能直接回答「該怎麼調整」</b>：模型只能說「看起來像後來不好的那一類」。該往哪個方向調，要靠光條件的實驗結果，而不是這個分類本身。</li>
         </ul>
       </section>
     </div>

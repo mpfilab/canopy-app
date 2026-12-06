@@ -1,0 +1,254 @@
+{
+ "version": 1,
+ "note": "Definitions of PlantCV's spectral_index module, plus lab additions. Edit through the app (指數公式) and export.",
+ "items": {
+  "ndvi": {
+   "name": "NDVI 常態化植生指數",
+   "formula": "(R800 - R670) / (R800 + R670)",
+   "source": "PlantCV 4.11.3 spectral_index.ndvi",
+   "meaning": "綠色生物量與葉綠素的綜合指標；葉綠素多、葉片健康時接近 1。",
+   "note": "葉綠素含量高時會飽和，這時看 NDRE 比較靈敏。",
+   "tolerance": 10
+  },
+  "ndre": {
+   "name": "NDRE 紅邊植生指數",
+   "formula": "(R790 - R720) / (R790 + R720)",
+   "source": "PlantCV 4.11.3 spectral_index.ndre",
+   "meaning": "用紅邊波段的 NDVI，葉綠素或氮含量高時仍有反應。",
+   "note": "",
+   "tolerance": 10
+  },
+  "gndvi": {
+   "name": "GNDVI 綠光 NDVI",
+   "formula": "(R800 - R550) / (R800 + R550)",
+   "source": "實驗室加入；Gitelson, Kaufman & Merzlyak 1996（出處待核對原文）",
+   "meaning": "用綠光取代紅光的 NDVI，對葉綠素濃度的變化較靈敏。",
+   "note": "PlantCV 沒有這個指數。",
+   "tolerance": 10
+  },
+  "ci_rededge": {
+   "name": "CI 紅邊葉綠素指數",
+   "formula": "(R800 / R700) - 1",
+   "source": "PlantCV 4.11.3 spectral_index.ci_rededge",
+   "meaning": "和葉綠素含量大致成直線關係。",
+   "note": "PlantCV 用 700 nm 當紅邊波段。",
+   "tolerance": 10
+  },
+  "ci_green": {
+   "name": "CI 綠光葉綠素指數",
+   "formula": "R800 / R550 - 1",
+   "source": "實驗室加入；Gitelson, Gritz & Merzlyak 2003（出處待核對原文）",
+   "meaning": "和葉綠素含量大致成直線關係（綠光版本）。",
+   "note": "PlantCV 沒有這個指數。",
+   "tolerance": 10
+  },
+  "ari": {
+   "name": "ARI 花青素指數",
+   "formula": "(1 / R550) - (1 / R700)",
+   "source": "PlantCV 4.11.3 spectral_index.ari",
+   "meaning": "花青素含量；紅葉、強光或低溫逆境時上升。",
+   "note": "用到反射率的倒數，很暗的像素雜訊大。",
+   "tolerance": 10
+  },
+  "mari": {
+   "name": "mARI 修正花青素指數",
+   "formula": "((1 / R550) - (1 / R700)) * R800",
+   "source": "PlantCV 4.11.3 spectral_index.mari",
+   "meaning": "ARI 乘上近紅外反射率，減少葉片厚度與密度的影響。",
+   "note": "",
+   "tolerance": 10
+  },
+  "cri550": {
+   "name": "CRI550 類胡蘿蔔素指數",
+   "formula": "(1 / R510) - (1 / R550)",
+   "source": "PlantCV 4.11.3 spectral_index.cri550",
+   "meaning": "類胡蘿蔔素含量。",
+   "note": "用到反射率的倒數。",
+   "tolerance": 10
+  },
+  "cri700": {
+   "name": "CRI700 類胡蘿蔔素指數",
+   "formula": "(1 / R510) - (1 / R700)",
+   "source": "PlantCV 4.11.3 spectral_index.cri700",
+   "meaning": "類胡蘿蔔素含量（用 700 nm 校正葉綠素）。",
+   "note": "用到反射率的倒數。",
+   "tolerance": 10
+  },
+  "sipi": {
+   "name": "SIPI 色素比例指數",
+   "formula": "(R800 - R670) / (R800 - R480)",
+   "source": "PlantCV 4.11.3 spectral_index.sipi",
+   "meaning": "類胡蘿蔔素相對於葉綠素的比例。",
+   "note": "PlantCV 4.11.3 實際讀的是 480 nm（程式裡的變數叫 r445，但取的是 480 nm；它的說明文字也寫 R480）。原始文獻（Peñuelas 1995）的寫法不同，引用時請說明用的是 PlantCV 的版本，或另外加一條自訂公式。",
+   "tolerance": 10
+  },
+  "npci": {
+   "name": "NPCI 色素比指數",
+   "formula": "(R680 - R430) / (R680 + R430)",
+   "source": "PlantCV 4.11.3 spectral_index.npci",
+   "meaning": "總色素相對於葉綠素的比例；缺氮或逆境時上升。",
+   "note": "430 nm 的反射率很低，雜訊相對大。",
+   "tolerance": 10
+  },
+  "mcari": {
+   "name": "MCARI 葉綠素吸收指數",
+   "formula": "((R700 - R670) - 0.2 * (R700 - R550)) * (R700 / R670)",
+   "source": "PlantCV 4.11.3 spectral_index.mcari",
+   "meaning": "葉綠素吸收的深度。",
+   "note": "",
+   "tolerance": 10
+  },
+  "evi": {
+   "name": "EVI 增強型植生指數",
+   "formula": "(2.5 * (R800 - R670)) / (1 + R800 + (6 * R670) - (7.5 * R480))",
+   "source": "PlantCV 4.11.3 spectral_index.evi",
+   "meaning": "NDVI 的改良式，生物量高時較不易飽和。",
+   "note": "係數是為衛星影像設計的，近距離影像只適合相對比較。",
+   "tolerance": 10
+  },
+  "savi": {
+   "name": "SAVI 土壤調整植生指數",
+   "formula": "(1.5 * (R800 - R680)) / (R800 + R680 + 0.5)",
+   "source": "PlantCV 4.11.3 spectral_index.savi",
+   "meaning": "扣掉土壤背景影響的 NDVI。",
+   "note": "遮罩只含植株時和 NDVI 的資訊相近。",
+   "tolerance": 10
+  },
+  "sr": {
+   "name": "SR 簡單比值",
+   "formula": "R800 / R670",
+   "source": "PlantCV 4.11.3 spectral_index.sr",
+   "meaning": "近紅外 ÷ 紅光。",
+   "note": "",
+   "tolerance": 10
+  },
+  "gdvi": {
+   "name": "GDVI 綠光差值植生指數",
+   "formula": "R800 - R550",
+   "source": "PlantCV 4.11.3 spectral_index.gdvi",
+   "meaning": "近紅外與綠光反射率的差。",
+   "note": "不是比值，會隨整體亮度改變。",
+   "tolerance": 10
+  },
+  "wi": {
+   "name": "WI 水分指數",
+   "formula": "R900 / R970",
+   "source": "PlantCV 4.11.3 spectral_index.wi",
+   "meaning": "葉片含水量。",
+   "note": "變化幅度很小（約 0.95–1.1）。",
+   "tolerance": 10
+  },
+  "pssr_chla": {
+   "name": "PSSR 葉綠素 a",
+   "formula": "R800 / R680",
+   "source": "PlantCV 4.11.3 spectral_index.pssr_chla",
+   "meaning": "葉綠素 a 的簡單比值指數。",
+   "note": "",
+   "tolerance": 10
+  },
+  "pssr_chlb": {
+   "name": "PSSR 葉綠素 b",
+   "formula": "R800 / R635",
+   "source": "PlantCV 4.11.3 spectral_index.pssr_chlb",
+   "meaning": "葉綠素 b 的簡單比值指數。",
+   "note": "",
+   "tolerance": 10
+  },
+  "pssr_car": {
+   "name": "PSSR 類胡蘿蔔素",
+   "formula": "R800 / R470",
+   "source": "PlantCV 4.11.3 spectral_index.pssr_car",
+   "meaning": "類胡蘿蔔素的簡單比值指數。",
+   "note": "",
+   "tolerance": 10
+  },
+  "psnd_chla": {
+   "name": "PSND 葉綠素 a",
+   "formula": "(R800 - R680) / (R800 + R680)",
+   "source": "PlantCV 4.11.3 spectral_index.psnd_chla",
+   "meaning": "葉綠素 a 的常態化差值指數。",
+   "note": "",
+   "tolerance": 10
+  },
+  "psnd_chlb": {
+   "name": "PSND 葉綠素 b",
+   "formula": "(R800 - R635) / (R800 + R635)",
+   "source": "PlantCV 4.11.3 spectral_index.psnd_chlb",
+   "meaning": "葉綠素 b 的常態化差值指數。",
+   "note": "",
+   "tolerance": 10
+  },
+  "psnd_car": {
+   "name": "PSND 類胡蘿蔔素",
+   "formula": "(R800 - R470) / (R800 + R470)",
+   "source": "PlantCV 4.11.3 spectral_index.psnd_car",
+   "meaning": "類胡蘿蔔素的常態化差值指數。",
+   "note": "",
+   "tolerance": 10
+  },
+  "vari": {
+   "name": "VARI 可見光抗大氣指數",
+   "formula": "(R550 - R670) / (R550 + R670 - R480)",
+   "source": "PlantCV 4.11.3 spectral_index.vari",
+   "meaning": "只用可見光估綠度。",
+   "note": "",
+   "tolerance": 10
+  },
+  "vi_green": {
+   "name": "VIgreen 綠光植生指數",
+   "formula": "(R550 - R670) / (R550 + R670)",
+   "source": "PlantCV 4.11.3 spectral_index.vi_green",
+   "meaning": "只用可見光的綠紅差值。",
+   "note": "",
+   "tolerance": 10
+  },
+  "psri": {
+   "name": "PSRI 老化指數",
+   "formula": "(R678 - R500) / R750",
+   "source": "PlantCV 4.11.3 spectral_index.psri",
+   "meaning": "葉片老化、葉綠素分解時上升。",
+   "note": "",
+   "tolerance": 10
+  },
+  "pri": {
+   "name": "PRI 光化學反射指數",
+   "formula": "(R531 - R570) / (R531 + R570)",
+   "source": "PlantCV 4.11.3 spectral_index.pri",
+   "meaning": "葉黃素循環與光能利用效率。",
+   "note": "需要 531 與 570 nm。",
+   "tolerance": 10
+  },
+  "mtci": {
+   "name": "MTCI 陸地葉綠素指數",
+   "formula": "(R753 - R708) / (R708 - R681)",
+   "source": "PlantCV 4.11.3 spectral_index.mtci",
+   "meaning": "葉綠素含量（紅邊位置）。",
+   "note": "",
+   "tolerance": 10
+  },
+  "ndci": {
+   "name": "NDCI 常態化葉綠素指數",
+   "formula": "(R708 - R665) / (R708 + R665)",
+   "source": "PlantCV 4.11.3 spectral_index.ndci",
+   "meaning": "葉綠素含量（紅邊）。",
+   "note": "",
+   "tolerance": 10
+  },
+  "rgri": {
+   "name": "RGRI 紅綠比",
+   "formula": "R670 / R560",
+   "source": "PlantCV 4.11.3 spectral_index.rgri",
+   "meaning": "花青素相對於葉綠素。",
+   "note": "",
+   "tolerance": 10
+  },
+  "rvsi": {
+   "name": "RVSI 紅邊植被逆境指數",
+   "formula": "((R714 + R752) / 2) - R733",
+   "source": "PlantCV 4.11.3 spectral_index.rvsi",
+   "meaning": "紅邊形狀反映的逆境。",
+   "note": "",
+   "tolerance": 10
+  }
+ }
+}

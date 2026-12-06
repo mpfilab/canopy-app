@@ -4,10 +4,12 @@ import { api, num, pfmt, imgUrl } from './lib.js'
 import { StepIntro, PlantStrip } from './ui.jsx'
 import Lightbox from './Lightbox.jsx'
 import GrowthView from './GrowthView.jsx'
+import SpectrumView from './SpectrumView.jsx'
+import IndexManager from './IndexManager.jsx'
 
 const SHEETS = [
   ['README', '注意事項（統計限制、單位、未納入的照片數）'],
-  ['per_plant', '每株一列：條件、批次／日期／光照／株號、所有數值、是否超出畫面、人工修改次數'],
+  ['per_plant', '每株一列：條件、批次／日期／光照／株號、所有數值（有波段照片時含各波段反射率與光譜指數）、是否超出畫面、人工修改次數；在「⑤ 採收與資料包」填了定植日、匯入採收表後，再多日齡 day、採收數值 harvest_… 和評級 grade'],
   ['per_condition', '每個條件 × 每個數值：n、平均、SD、SE、Δ%、Dunnett p'],
   ['per_treatment_date', '每個批次 × 處理 × 日期的 n、平均、SD（生長曲線的數字；有處理和日期的植株才有）'],
   ['per_plant_change', '每一株從第一個日期到最後一個日期的數值與變化量'],
@@ -19,7 +21,7 @@ const SHEETS = [
   ['skipped', '沒有納入分析的照片和原因'],
 ]
 
-export default function StepCompare({ exp, images, conditions, meta, patchExp, scaleStatus, openImage, openGuide, openScale, setErr }) {
+export default function StepCompare({ exp, images, conditions, meta, patchExp, scaleStatus, spectralKeys = [], spectralStale = 0, traitsOld = 0, reload, openImage, openGuide, openScale, setErr }) {
   // which dates / lights / batches each condition holds (from the folder naming), for the quick filter
   const condMeta = useMemo(() => {
     const m = {}
@@ -34,7 +36,22 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
     [k, [...new Set(Object.values(condMeta).flatMap(c => [...c[k]]))].sort()])), [condMeta])
   // photos that carry treatment + date on several dates: the page asks what to compare (treatments / time / plants)
   const byDate = dims.date.length > 1 && (images || []).some(i => !i.excluded && i.meta?.light && i.meta?.date)
-  const [mode, setMode] = useState('treat')            // 'treat' | 'time' | 'plant'
+  const [mode, setMode] = useState('treat')            // 'treat' | 'time' | 'plant' | 'spec'
+  const hasSpec = spectralKeys.some(k => k.startsWith('refl_'))
+  const [idx, setIdx] = useState(null)                // the index formulas in use (names, formulas, bands): labels and explanations
+  const [showIdx, setShowIdx] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [tick, setTick] = useState(0)                 // raised after a plant was left out or put back: the numbers are fetched again
+  const loadIdx = () => api('/api/indices').then(r => setIdx(Object.fromEntries(r.rows.map(x => [x.key, x])))).catch(() => {})
+  useEffect(() => { if (hasSpec) loadIdx() }, [hasSpec])
+  const recompute = async () => {
+    setBusy('用新的公式重新計算…')
+    try { await api(`/api/exps/${exp.id}/spectral/recompute`, { method: 'POST' }); await reload?.(); setTick(t => t + 1) } catch (e) { setErr(e.message) }
+    setBusy('')
+  }
+  const setOut = async (im, out) => {
+    try { await api(`/api/exps/${exp.id}/batch`, { method: 'POST', body: JSON.stringify({ ids: [im.id], action: out ? 'exclude' : 'include' }) }); await reload?.(); setTick(t => t + 1) } catch (e) { setErr(e.message) }
+  }
   const [quick, setQuick] = useState(() => ({ date: byDate ? dims.date[dims.date.length - 1] : '', light: '', batch: '' }))
   const matchQuick = (c, q) => ['date', 'light', 'batch'].every(k => !q[k] || condMeta[c]?.[k].has(q[k]))
   const showQuick = conditions.length > 1 && (dims.date.length > 1 || dims.batch.length > 1)
@@ -66,21 +83,29 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
   const lightOf = c => (condMeta[c]?.light.size === 1 ? [...condMeta[c].light][0] : '')
   const ctlLight = exp.control_light || (exp.control ? lightOf(exp.control) : '')
   const control = exp.control && chosen.includes(exp.control) ? exp.control : (ctlLight && chosen.find(c => lightOf(c) === ctlLight)) || ''
-  const traits = [...(meta?.compare_traits ?? ['solidity']), ...(exp.px_per_cm ? ['area_cm2', 'hull_area_cm2', 'perimeter_cm', 'width_cm', 'height_cm'] : [])]
+  const traits = [...(meta?.compare_traits ?? ['solidity']), ...(exp.px_per_cm ? ['area_cm2', 'hull_area_cm2', 'perimeter_cm', 'width_cm', 'height_cm', 'longest_path_cm', 'ellipse_major_cm', 'ellipse_minor_cm'] : [])]
   const baseTrait = trait.replace(/_cm2?$/, '')
+  const isSpec = spectralKeys.includes(trait)
+  const labelOf = t => meta?.labels?.[t.replace(/_cm2?$/, '')] ?? idx?.[t]?.name ?? meta?.spectral?.labels?.[t] ?? t
+  const specIdx = spectralKeys.filter(k => !k.startsWith('refl_')), specBands = spectralKeys.filter(k => k.startsWith('refl_'))
   useEffect(() => { if (!exp.px_per_cm && /_cm2?$/.test(trait)) setTrait(trait.replace(/_cm2?$/, '')) }, [exp.px_per_cm, trait])
-  const doc = meta?.trait_docs?.[baseTrait]
+  const ix = idx?.[trait]
+  const doc = meta?.trait_docs?.[baseTrait] ?? (ix ? { meaning: ix.meaning || '（沒有填說明）', how: '每個像素先用反射率（0–1）算出指數，再對這一株的像素取平均。',
+    formula: `${ix.formula}  （${ix.source || '自訂'}）${Object.entries(ix.uses || {}).some(([w, b]) => +w !== b) ? '  實際用的波段：' + Object.entries(ix.uses).filter(([w, b]) => +w !== b).map(([w, b]) => `R${w}→${b} nm`).join('、') : ''}`,
+    caveat: ix.note || '—' } : meta?.spectral?.docs?.[trait])
 
   useEffect(() => {
     if (!chosen.length) { setEv(null); return }
     const q = new URLSearchParams({ trait, conditions: chosen.join(','), control, include_unreviewed: inclUnrev })
     const t = setTimeout(() => api(`/api/exps/${exp.id}/evaluate?${q}`).then(setEv).catch(e => setErr(e.message)), 150)
     return () => clearTimeout(t)
-  }, [trait, chosen, control, inclUnrev, exp.id, setErr])
+  }, [trait, chosen, control, inclUnrev, exp.id, setErr, tick])
   const revOf = Object.fromEntries((images || []).map(i => [i.id, i.rev]))
-  const fmtV = v => num(v, trait === 'solidity' || trait === 'spread' ? 3 : /_cm2?$/.test(trait) ? 2 : 1)
+  const outPlants = (images || []).filter(i => i.excluded && i.condition && chosen.includes(i.condition))
+    .map(i => ({ id: i.id, rev: i.rev, label: short(i.relpath || i.filename), title: i.relpath || i.filename, sub: i.condition }))
+  const fmtV = v => num(v, trait === 'solidity' || trait === 'spread' || trait === 'eccentricity' ? 3 : /^(lab_|saturation)/.test(trait) ? 2 : isSpec ? (trait.startsWith('refl_') ? 2 : 3) : /_cm2?$/.test(trait) ? 2 : 1)
   const sortedItems = c => (ev?.points || []).filter(p => p.condition === c).sort((a, b) => a.value - b.value)
-    .map(p => ({ id: p.id, rev: revOf[p.id], label: short(p.path || p.filename), title: p.path || p.filename, group: `${c} · 依${meta?.labels?.[baseTrait] ?? trait}由小到大`,
+    .map(p => ({ id: p.id, rev: revOf[p.id], label: short(p.path || p.filename), title: p.path || p.filename, group: `${c} · 依${labelOf(trait)}由小到大`,
       sub: fmtV(p.value), flagged: p.flagged, lowerBound: p.lower_bound }))
   const openPoint = p => { const items = sortedItems(p.condition); setLb({ items, start: Math.max(0, items.findIndex(i => i.id === p.id)) }) }
   const xlsx = `/api/exps/${exp.id}/export.xlsx?${new URLSearchParams({ conditions: chosen.join(','), control, include_unreviewed: inclUnrev })}`
@@ -95,12 +120,13 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
           <>看圖和表，再按 <b>下載 Excel</b>（所有指標都會在裡面，不只目前這一個）。</>,
         ]} />
 
-      {byDate && <div className="modesw">
+      {(byDate || hasSpec) && <div className="modesw">
         <span className="small muted">要比什麼？</span>
         <div className="seg">
           <button className={mode === 'treat' ? 'on' : ''} onClick={() => setMode('treat')}>比處理<small>同一天，不同處理</small></button>
-          <button className={mode === 'time' ? 'on' : ''} onClick={() => setMode('time')}>比時間<small>每個處理的生長曲線</small></button>
-          <button className={mode === 'plant' ? 'on' : ''} onClick={() => setMode('plant')}>比植株<small>同一個處理，每一株</small></button>
+          {byDate && <button className={mode === 'time' ? 'on' : ''} onClick={() => setMode('time')}>比時間<small>每個處理的生長曲線</small></button>}
+          {byDate && <button className={mode === 'plant' ? 'on' : ''} onClick={() => setMode('plant')}>比植株<small>同一個處理，每一株</small></button>}
+          {hasSpec && <button className={mode === 'spec' ? 'on' : ''} onClick={() => setMode('spec')}>看光譜<small>每個處理的反射率曲線</small></button>}
         </div>
       </div>}
       {byDate && mode === 'treat' && <div className="chips daypick">
@@ -109,7 +135,13 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
         <button className={`chip ${quick.date === '' ? 'on' : ''}`} onClick={() => pickQuick('date', '')}>全部日期</button>
       </div>}
 
-      <div className={`settings3 ${mode !== 'treat' ? 'two' : ''}`}>
+      {traitsOld > 0 && <div className="panel warn"><p style={{ margin: 0 }}>有 <b>{traitsOld}</b> 株是舊版量的，還沒有新增的數值（最長跨距、橢圓長短軸、離心率、L*a*b*、飽和度）。
+        <button style={{ marginLeft: 10 }} disabled={!!busy} onClick={async () => { setBusy('補算中…'); try { await api(`/api/exps/${exp.id}/traits/upgrade`, { method: 'POST' }); await reload?.(); setTick(t => t + 1) } catch (e) { setErr(e.message) } setBusy('') }}>{busy || '補算（用原本的圈選，不重新找植株）'}</button></p></div>}
+      {spectralStale > 0 && <div className="panel warn"><p style={{ margin: 0 }}>指數公式改過了：有 <b>{spectralStale}</b> 株的光譜指數還是用舊公式算的。
+        <button style={{ marginLeft: 10 }} onClick={recompute} disabled={!!busy}>{busy || '用新公式重新計算'}</button></p></div>}
+      {showIdx && <IndexManager onClose={changed => { setShowIdx(false); if (changed) { loadIdx(); recompute() } }} />}
+      {mode === 'spec' && <SpectrumView key={tick} exp={exp} inclUnrev={inclUnrev} setInclUnrev={setInclUnrev} setErr={setErr} openGuide={openGuide} />}
+      {mode !== 'spec' && <div className={`settings3 ${mode !== 'treat' ? 'two' : ''}`}>
         {mode === 'treat' && <div className="setbox">
           <h4>1 · 對照組</h4>
           <select value={control} onChange={e => patchExp({ control: e.target.value, control_light: lightOf(e.target.value) })}>
@@ -119,13 +151,20 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
         <div className="setbox">
           <h4>{mode === 'treat' ? '2 · ' : ''}指標</h4>
           <select value={trait} onChange={e => setTrait(e.target.value)}>
-            {traits.map(t => <option key={t} value={t}>{meta?.labels?.[t.replace(/_cm2?$/, '')] ?? t}{/_cm2?$/.test(t) ? `（${t.endsWith('2') ? 'cm²' : 'cm'}）` : ''}</option>)}</select>
+            {spectralKeys.length ? <optgroup label="形狀與顏色">{traits.map(t => <option key={t} value={t}>{labelOf(t)}{/_cm2?$/.test(t) ? `（${t.endsWith('2') ? 'cm²' : 'cm'}）` : ''}</option>)}</optgroup>
+              : traits.map(t => <option key={t} value={t}>{labelOf(t)}{/_cm2?$/.test(t) ? `（${t.endsWith('2') ? 'cm²' : 'cm'}）` : ''}</option>)}
+            {specIdx.length > 0 && <optgroup label="光譜指數（PlantCV 定義，可修改）">{specIdx.map(t => <option key={t} value={t}>{labelOf(t)}</option>)}</optgroup>}
+            {specBands.length > 0 && <optgroup label="各波段反射率 (%)">{specBands.map(t => <option key={t} value={t}>{labelOf(t)}</option>)}</optgroup>}</select>
           {doc && <div className="tdoc">
             <p><span className="k">代表什麼</span>{doc.meaning}</p>
             <p><span className="k">怎麼量</span>{doc.how}</p>
+            {isSpec && <p><span className="k">公式</span>{doc.formula}</p>}
             <p><span className="k">注意</span>{doc.caveat}</p>
-            <a href="#" onClick={e => { e.preventDefault(); openGuide('traits') }}>看圖解 →</a>
+            <a href="#" onClick={e => { e.preventDefault(); openGuide(isSpec ? 'spectral' : 'traits') }}>{isSpec ? '光譜怎麼算 →' : '看圖解 →'}</a>
           </div>}
+          {hasSpec && <div className="ctrl" style={{ marginBottom: 0 }}><button className="ghost small" onClick={() => setShowIdx(true)}>✎ 指數公式（新增／修改／刪除）</button></div>}
+          {!hasSpec && images.some(i => /colou?r/i.test(i.filename || '')) && <p className="small muted" style={{ margin: '8px 0 0' }}>選單裡沒有<b>光譜指數</b>和<b>各波段反射率</b>：這個實驗的植株只有彩色照片，沒有波段照片（<code>…__L630.png</code>）。
+            到「① 照片來源」的整張切株，把儀器的整個資料夾（含波段照片）再放一次就會補上，已經切好的植株不用重切。<a href="#" onClick={e => { e.preventDefault(); openGuide('spectral') }}>反射光譜怎麼來 →</a></p>}
         </div>
         <div className="setbox">
           <h4>{mode === 'treat' ? '3 · 要比較的條件' : '納入哪些照片'}</h4>
@@ -149,14 +188,14 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
           <label className="chk"><input type="checkbox" checked={inclUnrev} onChange={e => setInclUnrev(e.target.checked)} /> 納入還沒確認的黃框照片</label>
           <ScaleBox exp={exp} status={scaleStatus} patchExp={patchExp} openGuide={openGuide} openScale={openScale} />
         </div>
-      </div>
+      </div>}
 
-      {mode !== 'treat' && <GrowthView exp={exp} mode={mode} trait={trait} label={meta?.labels?.[baseTrait] ?? trait} fmtV={fmtV} inclUnrev={inclUnrev}
+      {(mode === 'time' || mode === 'plant') && <GrowthView exp={exp} mode={mode} trait={trait} label={labelOf(trait)} fmtV={fmtV} inclUnrev={inclUnrev}
         patchExp={patchExp} setErr={setErr} openLb={(items, start) => setLb({ items, start })} />}
       {mode === 'treat' && !chosen.length && <p className="muted">請至少勾一個條件。</p>}
       {mode === 'treat' && ev && chosen.length > 0 && <>
         <div className="plotwrap">
-          <BoxPlot points={ev.points} order={ev.rows.map(r => r.condition)} control={control} label={meta?.labels?.[baseTrait] ?? trait}
+          <BoxPlot points={ev.points} order={ev.rows.map(r => r.condition)} control={control} label={labelOf(trait)}
             onPick={openPoint} onHover={setHover} active={hover?.id} letters={Object.fromEntries(ev.rows.map(r => [r.condition, r.letters]))} />
           {hover && <div className="hovercard"><img src={imgUrl(exp.id, hover.id, 'crop.jpg', revOf[hover.id])} alt="" />
             <div><b>{hover.condition}</b> · {fmtV(hover.value)}</div><div className="muted">{short(hover.path || hover.filename)}</div></div>}
@@ -175,16 +214,21 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
         <p className="small">圖中還沒確認的 {ev.n_unreviewed} 株 · 超出畫面 {ev.n_lower_bound} 株</p>
         <Anova ev={ev} />
         <div className="ch2">
-          <h3>各條件的植株（依{meta?.labels?.[baseTrait] ?? trait}由小到大）</h3>
+          <h3>各條件的植株（依{labelOf(trait)}由小到大）</h3>
           <label className="chk small"><input type="checkbox" checked={showPlants} onChange={e => setShowPlants(e.target.checked)} /> 顯示圈選的植株</label>
-          <span className="muted small">縮圖裁到植株本身、放大成一樣大，用來看形狀；大小請看下方數字。點一下看大圖。</span>
+          <span className="muted small">縮圖裁到植株本身、放大成一樣大，用來看形狀；大小請看下方數字。點一下看大圖；滑到縮圖上按「✕ 不算」可以直接把那一株拿掉。</span>
         </div>
         {showPlants && ev.rows.map(r => <div key={r.condition} className="condblock">
           <div className="ch"><b>{r.condition}{r.is_control ? ' ★ 對照' : ''}</b><span>n = {r.n}</span><span>平均 {fmtV(r.mean)}</span>
             {r.diff_pct != null && !r.is_control && <span>{r.diff_pct > 0 ? '+' : ''}{r.diff_pct.toFixed(1)}% vs 對照</span>}
             {r.p_dunnett != null && <span className={r.p_dunnett < 0.05 ? 'hitc' : 'muted'}>p = {pfmt(r.p_dunnett)}</span>}</div>
-          <PlantStrip eid={exp.id} imgs={sortedItems(r.condition)} onOpen={k => setLb({ items: sortedItems(r.condition), start: k })} />
+          <PlantStrip eid={exp.id} imgs={sortedItems(r.condition)} onOpen={k => setLb({ items: sortedItems(r.condition), start: k })} onExclude={im => setOut(im, true)} />
         </div>)}
+        {showPlants && outPlants.length > 0 && <div className="condblock outblock">
+          <div className="ch"><b>不算的植株</b><span>{outPlants.length} 株</span><span className="muted small">這些植株不在上面的比較和 Excel 的統計裡（Excel 的 skipped 分頁會列出）。按「↩ 放回」重新算進去。</span></div>
+          <PlantStrip eid={exp.id} imgs={outPlants} onOpen={k => openImage?.(outPlants[k].id)} onRestore={im => setOut(im, false)} />
+        </div>}
+
         {ev.skipped.length > 0 && <details><summary className="small">沒有納入的照片 {ev.skipped.length} 張（為什麼？）</summary>
           <ul className="small">{ev.skipped.slice(0, 60).map(s => <li key={s.id}>{s.filename}：{REASON[s.reason] ?? s.reason}</li>)}</ul></details>}
         <div className="note">⚠️ {ev.note}</div>

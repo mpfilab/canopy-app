@@ -131,11 +131,11 @@ function Viewer({ exp, meta, queue, pos, setPos, images, close, patchImage, onNe
             <button className={tab === 'measure' ? 'on' : ''} onClick={() => setTab('measure')}>量測方式</button>
           </div>
           <img ref={imgRef} className={`view ${busy ? 'busy' : ''} ${tab === 'measure' ? 'nocross' : ''}`}
-            src={imgUrl(exp.id, id, tab === 'regions' ? 'view.jpg' : 'measure.jpg', rec.rev)} alt="" onClick={onImgClick} />
+            src={imgUrl(exp.id, id, tab === 'regions' ? 'view.jpg' : 'measure2.jpg', rec.rev)} alt="" onClick={onImgClick} />
           {tab === 'regions'
             ? <p className="legendline"><span className="sw g" />算進這株 <span className="sw r" />鄰株，不算 <span className="sw o" />自動切掉的疑似鄰株葉，不算
                 <br /><b>點圖上任一區塊</b>：算進 ↔ 不算進（每次點擊都會記錄）</p>
-            : <p className="legendline"><span className="sw g" />綠色填色 = 面積 <span className="sw m" />洋紅線 = 凸包 <span className="sw w" />白線 = 周長 <span className="sw y" />黃框 = 寬、高
+            : <p className="legendline"><span className="sw g" />綠色填色 = 面積 <span className="sw m" />洋紅線 = 凸包 <span className="sw w" />白線 = 周長 <span className="sw y" />黃框 = 寬、高 <span className="sw b" />藍色橢圓 = 橢圓長短軸（a、b） <span className="sw l" />橘線 = 最長跨距（L）
                 <br /><a href="#" onClick={e => { e.preventDefault(); openGuide('traits') }}>每個數值怎麼量 →</a></p>}
         </div>
         <div className="side">

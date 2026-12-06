@@ -10,8 +10,10 @@ import { SERIES, shortDate } from './lib.js'
 const DAY = 86400000
 const iso = d => /^\d{4}-\d{2}-\d{2}$/.test(d)
 
-export default function LineChart({ dates, series, label, fmt, whiskers, active, onPick, mark = [] }) {
-  const W = 960, H = 360, L = 64, T = 18, B = 46
+// xNum: numbers parallel to `dates` (e.g. wavelengths): the x axis is then spaced by them. xLabel: text of an x value. xTitle: axis title.
+// xSub: a second line under each x label (e.g. the age of the plants on that date); it is also shown in the tooltip.
+export default function LineChart({ dates, series, label, fmt, whiskers, active, onPick, mark = [], xNum, xLabel = shortDate, xTitle, xSub }) {
+  const W = 960, H = xSub ? 376 : 360, L = 64, T = 18, B = xSub ? 62 : 46
   const coloured = series.filter(s => !s.muted)
   const direct = coloured.length <= 4                      // few lines: name them at their right end as well
   const R = direct ? 96 : 18
@@ -22,12 +24,12 @@ export default function LineChart({ dates, series, label, fmt, whiskers, active,
   let lo = Math.min(...all), hi = Math.max(...all)
   const pad = (hi - lo || Math.abs(hi) || 1) * 0.08; lo -= pad; hi += pad
   const y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo))
-  const real = dates.every(iso) && dates.length > 1         // real dates: the spacing shows the days between visits
+  const real = !xNum && dates.every(iso) && dates.length > 1  // real dates: the spacing shows the days between visits
   const t0 = real ? Date.parse(dates[0]) : 0, span = real ? (Date.parse(dates[dates.length - 1]) - t0) / DAY : dates.length - 1
-  const xi = i => L + (W - L - R) * (span ? (real ? (Date.parse(dates[i]) - t0) / DAY : i) / span : 0.5)
+  const xi = i => L + (W - L - R) * (xNum && xNum.length > 1 ? (xNum[i] - xNum[0]) / (xNum[xNum.length - 1] - xNum[0]) : span ? (real ? (Date.parse(dates[i]) - t0) / DAY : i) / span : 0.5)
   const xOf = Object.fromEntries(dates.map((d, i) => [d, xi(i)]))
   const ticks = Array.from({ length: 5 }, (_, i) => lo + (hi - lo) * (i / 4))
-  const every = Math.ceil(dates.length / 12)
+  const every = xNum ? 1 : Math.ceil(dates.length / 12)
   const path = pts => pts.map((p, k) => `${k ? 'L' : 'M'}${xOf[p.date].toFixed(1)},${y(p.value).toFixed(1)}`).join(' ')
   const at = (s, d) => s.points.find(p => p.date === d)
 
@@ -51,13 +53,14 @@ export default function LineChart({ dates, series, label, fmt, whiskers, active,
   let lastY = -99
   return (
     <div className="lc" ref={box}>
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={`${label} over dates`}
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={`${label} ${xTitle ?? 'over dates'}`}
         onPointerMove={move} onPointerLeave={() => setHov(null)} onClick={() => hov?.key && onPick?.(hov.key)} style={{ cursor: hov?.key && onPick ? 'pointer' : 'default' }}>
         {ticks.map(t => <g key={t}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="var(--line)" />
           <text x={L - 8} y={y(t) + 4} textAnchor="end" fontSize="12" fill="var(--muted)">{fmt(t)}</text></g>)}
         <text x={14} y={(T + H - B) / 2} fontSize="12" fill="var(--muted)" transform={`rotate(-90 14 ${(T + H - B) / 2})`} textAnchor="middle">{label}</text>
         {dates.map((d, i) => (i % every === 0 || mark.includes(d)) && <text key={d} x={xi(i)} y={H - B + 18} textAnchor="middle" fontSize="12"
-          fill={mark.includes(d) ? 'var(--text)' : 'var(--muted)'} fontWeight={mark.includes(d) ? 700 : 400}>{shortDate(d)}</text>)}
+          fill={mark.includes(d) ? 'var(--text)' : 'var(--muted)'} fontWeight={mark.includes(d) ? 700 : 400}>{xLabel(d)}{xSub?.(d) && <tspan x={xi(i)} dy="15" fontWeight="400" fill="var(--muted)">{xSub(d)}</tspan>}</text>)}
+        {xTitle && <text x={(L + W - R) / 2} y={H - 6} textAnchor="middle" fontSize="12" fill="var(--muted)">{xTitle}</text>}
         {hov && <line x1={xi(hov.i)} x2={xi(hov.i)} y1={T} y2={H - B} stroke="var(--muted)" />}
         {series.filter(s => s.muted && s.key !== lit).map(s => <path key={s.key} d={path(s.points)} fill="none" stroke="var(--muted)" strokeWidth="1.2" opacity=".45" strokeLinejoin="round" strokeLinecap="round" />)}
         {coloured.map(s => <g key={s.key}>
@@ -75,7 +78,7 @@ export default function LineChart({ dates, series, label, fmt, whiskers, active,
         })}
       </svg>
       {hov && tipRows.length > 0 && <div className="lctip" style={xi(hov.i) / W > 0.6 ? { right: `${100 - xi(hov.i) / W * 100 + 1.5}%` } : { left: `${xi(hov.i) / W * 100 + 1.5}%` }}>
-        <div className="muted">{hd}</div>
+        <div className="muted">{xNum ? `${xLabel(hd)}${xTitle ? ` ${xTitle.replace(/^.*（|）$/g, '')}` : ''}` : `${hd}${xSub?.(hd) ? `（${xSub(hd)}）` : ''}`}</div>
         {tipRows.map(({ s, p }) => <div key={s.key} className="lcrow">
           <span className="lckey" style={{ background: s.muted ? SERIES[1] : s.color }} /><b>{fmt(p.value)}</b>
           {p.sd != null && <span className="muted">± {fmt(p.sd)}</span>}<span>{s.name}</span>{p.n != null && <span className="muted">n={p.n}</span>}</div>)}

@@ -21,7 +21,9 @@ from scipy import stats as ss
 
 import store
 from stats import compare, describe, _clean
-from traits import scaled
+from traits import values
+import spectral
+import harvest
 
 REPEATED_NOTE = (
     "同一批植株在不同日期重複量測，各日期之間不是獨立樣本，所以這裡不做「日期之間」的 ANOVA。"
@@ -44,7 +46,7 @@ def plant_rows(eid, trait, include_unreviewed=True):
         m = store.image_meta(r) or {}
         why = ("excluded" if r.get("excluded") else "no treatment" if not m.get("light") else "no date" if not m.get("date")
                else "no plant / error" if not r.get("traits") else "flagged, not reviewed" if r["status"] == "check" and not include_unreviewed else None)
-        v = None if why else scaled(r["traits"], exp.get("px_per_cm")).get(trait)
+        v = None if why else values(r, exp.get("px_per_cm")).get(trait)
         if not why and v is None:
             why = "no value"
         if why:
@@ -139,6 +141,47 @@ def growth(eid, trait="solidity", batch=None, lights=None, d0=None, d1=None, con
                 row["vs_control"] = None if cm is None or row["mean_change"] is None or row["light"] == ctl else _clean(row["mean_change"] - cm)
             change = dict(d0=d0, d1=d1, rows=out, omnibus=cmp_["omnibus"], control=ctl)
 
-    return dict(trait=trait, batch=batch, batches=batches, dates=dates, lights=all_lights, chosen=chosen, series=series,
+    # age of the plants on every date (harvest.py): only when one batch is shown, since each batch has its own day 0
+    day0 = harvest.get_day0(store.load_exp(eid))
+    days = {} if batch == "*" else {d: n for d in dates for n in [harvest.day_of(day0, batch, d)] if n is not None}
+    return dict(trait=trait, batch=batch, batches=batches, dates=dates, days=days, day0_kind=day0["kind"], lights=all_lights, chosen=chosen, series=series,
                 plants=plants, change=change, n_plants=len(plants), n_twice=len(twice),
                 n_no_number=sum(1 for r in use if r["plant"] is None), n_rows=len(use), skipped=skipped, note=REPEATED_NOTE)
+
+
+def spectrum(eid, batch=None, date=None, lights=None, include_unreviewed=True):
+    """Mean reflectance curve of every treatment: {wavelengths, batches, dates, lights, series[{light, n, points[{nm, mean, sd, n}]}]}.
+    batch: one batch, "*" = all, None = the first that has spectra. date: one date, None = the last date that has spectra."""
+    rows, skipped = [], Counter()
+    for r in store.list_imgs(eid):
+        m = store.image_meta(r) or {}
+        v = (r.get("spectral") or {}).get("values")
+        why = ("excluded" if r.get("excluded") else "no band photos" if not v else "no treatment" if not m.get("light") else
+               "flagged, not reviewed" if r["status"] == "check" and not include_unreviewed else None)
+        if why:
+            skipped[why] += 1
+            continue
+        rows.append(dict(batch=m.get("batch") or "", date=m.get("date") or "", light=str(m["light"]), values=v, dropped=r["spectral"].get("dropped_bands")))
+    batches = sorted({r["batch"] for r in rows}, key=natural)
+    if batch is None or (batch != "*" and batch not in batches):
+        batch = batches[0] if batches else ""
+    use = rows if batch == "*" else [r for r in rows if r["batch"] == batch]
+    dates = sorted({r["date"] for r in use})
+    if date not in dates:
+        date = dates[-1] if dates else ""
+    use = [r for r in use if r["date"] == date]
+    all_lights = sorted({r["light"] for r in use}, key=natural)
+    chosen = [l for l in (lights or all_lights) if l in all_lights]
+    wl = sorted({nm for r in use for nm in spectral.wavelengths(r["values"])})
+    series = []
+    for l in all_lights:
+        pts = []
+        for nm in wl:
+            v = [r["values"][spectral.band_key(nm)] for r in use if r["light"] == l and spectral.band_key(nm) in r["values"]]
+            if v:
+                s = describe(v)
+                pts.append(dict(nm=nm, n=s["n"], mean=_clean(s["mean"]), sd=_clean(s["sd"])))
+        series.append(dict(light=l, n=sum(1 for r in use if r["light"] == l), points=pts))
+    over = Counter(nm for r in use for nm in (r.get("dropped") or []))
+    return dict(batch=batch, batches=batches, date=date, dates=dates, lights=all_lights, chosen=chosen, wavelengths=wl,
+                series=series, n_rows=len(use), skipped=dict(skipped), overexposed={str(k): v for k, v in sorted(over.items())})

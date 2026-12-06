@@ -20,6 +20,7 @@ import numpy as np
 import library
 import naming
 import seg_frame
+import spectral
 import store
 
 _STAMP = re.compile(r"(\d{4})-(\d{2})-(\d{2})[_T ](\d{2})-(\d{2})-(\d{2})")
@@ -58,7 +59,7 @@ def summary(rec, eid=None):
         cut = dict(cut, images={k: i for k, i in cut["images"].items() if store.img_path(eid, i, "json").exists()})
     return dict(id=rec["id"], filename=rec["filename"], relpath=rec["relpath"], size=rec["size"], rev=rec["rev"],
                 meta=rec["meta"], error=rec.get("error"), hold=bool(rec.get("hold")), seeds_auto=bool(rec.get("seeds_auto")),
-                n_regions=len(rec.get("regions") or []),
+                n_regions=len(rec.get("regions") or []), n_bands=spectral.band_count(eid, rec["relpath"])[0] if eid else 0, bands_deleted=spectral.band_count(eid, rec["relpath"])[1] if eid else False,
                 plants=[p["plant"] for p in res.get("plants", []) if p["area"]],
                 n_contacts=len(res.get("contacts", [])), unassigned_px=res.get("unassigned_px", 0),
                 cut=None if not cut else dict(at=cut["at"], n=len(cut["images"]), stale=cut["rev"] != rec["rev"]))
@@ -385,6 +386,9 @@ def cut(eid, fid):
             touching.setdefault(a, []).append(b)
             touching.setdefault(b, []).append(a)
         made, images = [], {}
+        crops = spectral.crops_for_frame(eid, rec["relpath"], labels, rec["size"], params["margin"])      # {} when there are no band photos
+        info = spectral.info_for(eid, rec["relpath"])
+        sig = spectral.signature(info) if crops else None
         for p in plants:
             k = p["plant"]
             img, bbox = seg_frame.cut_plant(bgr, labels, k, params["margin"])
@@ -399,6 +403,8 @@ def cut(eid, fid):
                         frame_touches=p["touches"], frame_contacts=sorted(touching.get(k, [])), frame_rev=rec["rev"])
             meta = {a: b for a, b in meta.items() if b not in (None, "")}
             r = store.add_image(eid, name, buf.tobytes(), rel, meta=meta, params=dict(trust_mask=True), allow_duplicate=True)
+            if k in crops:
+                store.save_img(eid, spectral.attach(eid, r, crops[k], sig))
             images[str(k)] = r["id"]
             made.append(r)
         rec["cut"] = dict(at=store.now(), rev=rec["rev"], images=images)
@@ -408,9 +414,80 @@ def cut(eid, fid):
         return rec, made
 
 
+def refresh_spectral(eid, only=None):
+    """Band photos can arrive after the plants were cut: make the band cut-outs and numbers of the plants whose frame
+    is still as it was when cut. only = frame ids (None = every frame).
+    Returns dict(frames=n frames done, plants=n cut-outs updated, waiting=n frames with bands that must be cut again)."""
+    done = plants = waiting = 0
+    with store.lock(eid):
+        for rec in list_frames(eid):
+            if only is not None and rec["id"] not in only:
+                continue
+            info = spectral.info_for(eid, rec["relpath"])
+            cut_ = rec.get("cut")
+            if not info or not info["bands"] or info.get("frames_deleted") or not cut_:
+                continue
+            if cut_["rev"] != rec["rev"]:
+                waiting += 1
+                continue
+            sig, todo = spectral.signature(info), []
+            for k, iid in cut_["images"].items():
+                try:
+                    r = store.load_img(eid, iid)
+                except KeyError:
+                    continue
+                if (r.get("spectral") or {}).get("bands_sig") != sig or not spectral.crop_path(eid, iid).exists():
+                    todo.append((int(k), r))
+            if not todo:
+                continue
+            labels = cv2.imread(str(path(eid, rec["id"], "labels.png")), cv2.IMREAD_UNCHANGED)
+            crops = spectral.crops_for_frame(eid, rec["relpath"], labels, rec["size"], rec["used_params"]["margin"])
+            for k, r in todo:
+                if k in crops:
+                    spectral.attach(eid, r, crops[k], sig)
+                    r["rev"] = r.get("rev", 0) + 1
+                    store.save_img(eid, r)
+                    plants += 1
+            done += 1
+    return dict(frames=done, plants=plants, waiting=waiting)
+
+
+def band_storage(eid):
+    """What the band photos take on disk and what can be freed: frames whose plants all have their band cut-outs."""
+    total = safe_bytes = 0
+    safe, kept = [], 0
+    for rec in list_frames(eid):
+        info = spectral.info_for(eid, rec["relpath"])
+        if not info or not info["bands"] or info.get("frames_deleted"):
+            continue
+        d = spectral.band_dir(eid, rec["relpath"])
+        size = sum(p.stat().st_size for p in d.glob("L*.png"))
+        total += size
+        cut_ = rec.get("cut")
+        ok = bool(cut_) and cut_["rev"] == rec["rev"] and bool(cut_["images"]) and all(spectral.crop_path(eid, i).exists() for i in cut_["images"].values()
+                                                                                         if store.img_path(eid, i, "json").exists())
+        if ok:
+            safe.append(rec["relpath"])
+            safe_bytes += size
+        else:
+            kept += 1
+    return dict(bytes=total, deletable_bytes=safe_bytes, deletable_frames=len(safe), not_ready_frames=kept, _safe=safe)
+
+
+def delete_band_photos(eid):
+    """One click: delete the big band photos of every frame whose plants already have their band cut-outs.
+    The plants keep reflectance, indices and band cut-outs; cutting such a frame again needs the band photos uploaded again."""
+    with store.lock(eid):
+        st = band_storage(eid)
+        freed = spectral.delete_frame_bands(eid, st["_safe"])
+    return dict(frames=len(st["_safe"]), freed_bytes=freed, not_ready_frames=st["not_ready_frames"])
+
+
 def delete(eid, fid, with_images=False):
     with store.lock(eid):
         rec = load(eid, fid)
+        if not any(r["id"] != fid and spectral.band_dir(eid, r["relpath"]) == spectral.band_dir(eid, rec["relpath"]) for r in list_frames(eid)):
+            spectral.delete_for(eid, rec["relpath"])
         if with_images:
             for iid in ((rec.get("cut") or {}).get("images") or {}).values():
                 store.delete_image(eid, iid)

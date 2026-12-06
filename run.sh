@@ -11,6 +11,8 @@ if [ -f "$ROOT/logs/server.pid" ] && kill -0 "$(cat "$ROOT/logs/server.pid")" 2>
   kill "$(cat "$ROOT/logs/server.pid")"; sleep 1
 fi
 export CANOPY_DATA="$ROOT/data"
+# settings of this machine only (not in the repository), e.g. the SSH name of the instrument computer
+[ -f "$ROOT/local.env" ] && . "$ROOT/local.env"
 # image database (SQLite + PNG tree) shown on the 資料庫 page; read-only for the app
 export CANOPY_LIBRARY="${CANOPY_LIBRARY:-/home/claude/data/greenhouse_msi_20261122}"
 nohup "$PY" -m uvicorn app:app --host 0.0.0.0 --port "$PORT" >> "$ROOT/logs/server.log" 2>&1 &

@@ -15,9 +15,17 @@ import store
 import calib
 import library
 import naming
+import cutimport
 import frames
+import instrument
+import indices
+import spectral
+import zipfile
 import folders
 import growth
+import harvest
+import lightrec
+import dataset
 import seg_frame
 import update
 from export import evaluate, export_xlsx, versions, APP_VERSION
@@ -64,6 +72,8 @@ def meta():
                 formulas={**FORMULAS, **FORMULAS_SINGLE}, flag_docs=FLAG_DOCS, seg_steps=SEG_STEPS,
                 params_docs=FORMULAS_SINGLE, tests=TESTS, note=PSEUDOREP_NOTE, defaults=DEFAULTS, version=APP_VERSION,
                 label_schemes=naming.SCHEME_LABELS, library=library.available(),
+                spectral=dict(docs=spectral.docs(), labels=spectral.labels(), indices=spectral.index_keys(), bands=spectral.KNOWN, functions=list(indices.FUNCS)),
+                instrument=instrument.available(),
                 frame_defaults=seg_frame.DEFAULTS, frame_formulas=seg_frame.FORMULAS_FRAME, frame_orders=seg_frame.ORDERS,
                 frame_palette=["#%02x%02x%02x" % (c[2], c[1], c[0]) for c in seg_frame.PALETTE])
 
@@ -146,12 +156,25 @@ def scale_status(e):
     return dict(state="current")
 
 
+def _spectral_keys(recs):
+    """Reflectance and index keys that at least one plant of the experiment has (band order, then index order)."""
+    have = set()
+    for r in recs:
+        have.update((r.get("spectral") or {}).get("values") or {})
+    order = [r["key"] for r in indices.rows()]
+    return sorted((k for k in have if k.startswith("refl_")), key=lambda k: int(k[5:])) + [k for k in order if k in have]
+
+
 @app.get("/api/exps/{eid}")
 def exp_get(eid: str):
     e = _404(lambda: store.load_exp(eid))
-    imgs = [store.summary(r) for r in store.list_imgs(eid)]
+    recs = store.list_imgs(eid)
+    imgs = [store.summary(r) for r in recs]
     conds = sorted({i["condition"] for i in imgs if i["condition"]})
-    return dict(exp=e, images=imgs, conditions=conds, scale_status=scale_status(e))
+    return dict(exp=e, images=imgs, conditions=conds, scale_status=scale_status(e), spectral_keys=_spectral_keys(recs),
+                spectral_stale=spectral.n_stale(recs), n_band_cutouts=sum(1 for r in recs if r.get("spectral")),
+                traits_old=sum(1 for r in recs if store.needs_upgrade(r)),
+                n_harvest=len(harvest.resolve(eid, recs=recs)[0]) if harvest.load(eid)["rows"] else 0)
 
 
 @app.patch("/api/exps/{eid}")
@@ -272,9 +295,11 @@ def img_file(eid: str, iid: str, kind: str):
     rec = _404(lambda: store.load_img(eid, iid))
     if kind == "original":
         return FileResponse(store.original_file(eid, rec), filename=rec["filename"])
-    if kind not in ("thumb.jpg", "view.jpg", "measure.jpg", "crop.jpg"):
+    if kind == "bands.jpg":
+        return img_band_sheet(eid, iid)
+    if kind not in ("thumb.jpg", "view.jpg", "crop.jpg", *store.MEASURE_KINDS):
         raise HTTPException(404, kind)
-    p = store.ensure_derived(eid, rec, kind) if kind in ("measure.jpg", "crop.jpg") else store.img_path(eid, iid, kind)
+    p = store.ensure_derived(eid, rec, kind) if kind in ("crop.jpg", *store.MEASURE_KINDS) else store.img_path(eid, iid, kind)
     if not p.exists():
         raise HTTPException(404, "no overlay (processing error?)")
     return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "max-age=31536000"})
@@ -494,6 +519,15 @@ async def frame_upload(eid: str, files: List[UploadFile] = File(...), paths: Lis
         if Path(f.filename or "").suffix.lower().lstrip(".") not in IMG_EXT:
             out.append(dict(filename=f.filename, skipped="not an image"))
             continue
+        if spectral.parse_band_name(f.filename or ""):          # a band photo of the instrument: kept beside its colour photo
+            try:
+                out.append(dict(filename=f.filename, band=spectral.add_band(eid, f.filename, await f.read(), paths[k] if k < len(paths) else None)))
+            except ValueError as ex:
+                out.append(dict(filename=f.filename, skipped=str(ex)))
+            continue
+        if spectral.is_extra(f.filename or ""):
+            out.append(dict(filename=f.filename, skipped="儀器的指數圖或記號檔，不需要上傳"))
+            continue
         try:
             rec = frames.add(eid, f.filename, await f.read(), paths[k] if k < len(paths) else None)
             out.append(dict(frames.summary(rec, eid), duplicate=bool(rec.get("duplicate"))))
@@ -502,10 +536,207 @@ async def frame_upload(eid: str, files: List[UploadFile] = File(...), paths: Lis
     return out
 
 
+@app.post("/api/exps/{eid}/frames/spectral")
+def frames_spectral(eid: str):
+    """After band photos were uploaded: reflectance and indices for the plants that were already cut."""
+    _404(lambda: store.load_exp(eid))
+    return frames.refresh_spectral(eid)
+
+
+class IndexRow(BaseModel):
+    key: str
+    name: str = ""
+    formula: str
+    source: str = ""
+    meaning: str = ""
+    note: str = ""
+    tolerance: int = indices.DEFAULT_TOLERANCE
+
+
+@app.get("/api/indices")
+def indices_list():
+    """The index formulas in use on this computer (shipped list + local changes), resolved against the instrument's bands."""
+    return dict(rows=indices.rows(spectral.KNOWN), bands=spectral.KNOWN, functions=list(indices.FUNCS), hidden=indices.n_hidden(),
+                tolerance=indices.DEFAULT_TOLERANCE)
+
+
+@app.post("/api/indices/check")
+def indices_check(body: IndexRow):
+    """Try a formula without saving it: which bands it would use, and its value for one made-up leaf spectrum."""
+    try:
+        tree, wl = indices.parse(body.formula)
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+    use, missing = indices.resolve(wl, spectral.KNOWN, body.tolerance)
+    leaf = {405: .06, 430: .05, 450: .05, 475: .06, 500: .11, 540: .16, 600: .15, 630: .12, 680: .08, 700: .16, 730: .25, 770: .28, 800: .30, 850: .31, 900: .32, 980: .33}
+    val = None
+    if not missing:
+        v = float(indices.evaluate(tree, {w: leaf[b] for w, b in use.items()}))
+        val = v if v == v and abs(v) != float("inf") else None
+    return dict(wavelengths=wl, uses={str(k): v for k, v in use.items()}, missing=missing, example=val, example_spectrum={str(k): v * 100 for k, v in leaf.items()})
+
+
+@app.put("/api/indices/{key}")
+def indices_save(key: str, body: IndexRow):
+    try:
+        return indices.save(key, body.model_dump())
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+
+
+@app.delete("/api/indices/{key}")
+def indices_delete(key: str):
+    _404(lambda: indices.delete(key))
+    return dict(ok=True)
+
+
+@app.post("/api/indices/restore")
+def indices_restore(key: str = ""):
+    """Back to the definitions shipped with the app: one row (key) or all of them. Rows added here are kept."""
+    indices.restore(key or None)
+    return dict(ok=True)
+
+
+@app.get("/api/indices/export.json")
+def indices_export():
+    from fastapi.responses import JSONResponse
+    return JSONResponse(indices.export_file(), headers={"Content-Disposition": 'attachment; filename="indices_default.json"'})
+
+
+@app.post("/api/exps/{eid}/traits/upgrade")
+def traits_upgrade(eid: str):
+    """Plants measured by an older version: add the values that came later (ellipse axes, eccentricity, L*a*b* ...)."""
+    _404(lambda: store.load_exp(eid))
+    return dict(plants=store.upgrade_traits(eid))
+
+
+@app.post("/api/exps/{eid}/spectral/recompute")
+def spectral_recompute(eid: str):
+    """After formulas changed: redo the indices of the plants of this experiment from their stored band cut-outs."""
+    _404(lambda: store.load_exp(eid))
+    return spectral.recompute(eid)
+
+
+@app.get("/api/exps/{eid}/bands/storage")
+def bands_storage(eid: str):
+    _404(lambda: store.load_exp(eid))
+    st = frames.band_storage(eid)
+    return {k: v for k, v in st.items() if not k.startswith("_")}
+
+
+@app.post("/api/exps/{eid}/bands/delete_photos")
+def bands_delete_photos(eid: str):
+    """Delete the big band photos of the frames whose plants already have their band cut-outs."""
+    _404(lambda: store.load_exp(eid))
+    return frames.delete_band_photos(eid)
+
+
+@app.get("/api/exps/{eid}/images/{iid}/bands.jpg")
+def img_band_sheet(eid: str, iid: str):
+    """All band cut-outs of one plant in one picture."""
+    rec = _404(lambda: store.load_img(eid, iid))
+    crop = spectral.load_crop(eid, iid)
+    if crop is None:
+        raise HTTPException(404, "這一株沒有波段小圖")
+    ok, buf = cv2.imencode(".jpg", spectral.sheet(crop, (rec.get("spectral") or {}).get("values")), [cv2.IMWRITE_JPEG_QUALITY, 88])
+    return Response(buf.tobytes(), media_type="image/jpeg")
+
+
+@app.get("/api/exps/{eid}/images/{iid}/map/{key}.jpg")
+def img_index_map(eid: str, iid: str, key: str, lo: Optional[float] = None, hi: Optional[float] = None):
+    """One band or index drawn over the plant in false colours (2nd-98th percentile of the plant unless lo / hi are given)."""
+    _404(lambda: store.load_img(eid, iid))
+    crop = spectral.load_crop(eid, iid)
+    out = spectral.index_map(crop, key, lo, hi) if crop is not None else None
+    if out is None:
+        raise HTTPException(404, "這一株沒有這個數值的圖")
+    ok, buf = cv2.imencode(".jpg", out[0], [cv2.IMWRITE_JPEG_QUALITY, 90])
+    return Response(buf.tobytes(), media_type="image/jpeg", headers={"X-Range": f"{out[1]:.6g},{out[2]:.6g}"})
+
+
+@app.get("/api/exps/{eid}/spectrum")
+def exp_spectrum(eid: str, batch: str = "", date: str = "", lights: str = "", include_unreviewed: bool = True):
+    """Mean reflectance curve per treatment (one date; the last one with spectra when date is empty)."""
+    _404(lambda: store.load_exp(eid))
+    return growth.spectrum(eid, batch or None, date or None, [x for x in lights.split(",") if x] or None, include_unreviewed)
+
+
+class InstrumentImport(BaseModel):
+    folders: List[str]
+    bands: bool = True
+
+
+@app.get("/api/instrument/folders")
+def instrument_folders(refresh: bool = False):
+    """Session folders on the instrument's computer (lab server only)."""
+    if not instrument.available():
+        raise HTTPException(404, "這台主機沒有設定儀器電腦")
+    try:
+        return dict(folders=instrument.list_folders(refresh))
+    except Exception as ex:
+        raise HTTPException(502, str(ex))
+
+
+@app.post("/api/exps/{eid}/instrument/import")
+def instrument_import(eid: str, body: InstrumentImport):
+    if not instrument.available():
+        raise HTTPException(404, "這台主機沒有設定儀器電腦")
+    try:
+        return _404(lambda: instrument.start(eid, body.folders, body.bands))
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+    except RuntimeError as ex:
+        raise HTTPException(502, str(ex))
+
+
+@app.get("/api/exps/{eid}/instrument/job")
+def instrument_job(eid: str):
+    return instrument.job(eid)
+
+
+@app.post("/api/exps/{eid}/cutouts")
+async def cutouts_import(eid: str, files: List[UploadFile] = File(...), paths: List[str] = Form(default=[])):
+    """Plants that were already cut by this app (colour cut-out + band cut-outs, see cutimport.py): analysis without cutting.
+    One request holds the files of one or more plants; a manifest.csv among them is kept for the plants that follow."""
+    _404(lambda: store.load_exp(eid))
+    items = []
+    for k, f in enumerate(files):
+        data = await f.read()
+        if Path(f.filename or "").name.lower() == "manifest.csv":
+            cutimport.set_manifest(eid, data.decode("utf-8-sig", "replace"))
+        else:
+            items.append((f.filename or "", paths[k] if k < len(paths) else None, data))
+    plants, other = cutimport.add_files(eid, items)
+    if any(not p.get("skipped") for p in plants):
+        store.autolabel(eid, apply=True)
+    return dict(plants=plants, not_used=other)
+
+
+@app.post("/api/exps/{eid}/cutouts/zip")
+def cutouts_import_zip(eid: str, file: UploadFile = File(...)):
+    """The ZIP that "download the cut-outs" gave (with or without band cut-outs)."""
+    import shutil, tempfile
+    _404(lambda: store.load_exp(eid))
+    tmp = tempfile.NamedTemporaryFile(prefix="cutimport_", suffix=".zip", dir=store.exp_dir(eid), delete=False)
+    try:
+        shutil.copyfileobj(file.file, tmp)
+        tmp.close()
+        try:
+            res = cutimport.add_zip(eid, tmp.name)
+        except (ValueError, zipfile.BadZipFile) as ex:
+            raise HTTPException(400, str(ex) if isinstance(ex, ValueError) else "這個檔案不是 ZIP，或已經損壞")
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+    store.autolabel(eid, apply=True)
+    return res
+
+
 @app.get("/api/exps/{eid}/cutouts.zip")
-def cutouts_zip(eid: str, frame: str = "", include_excluded: bool = False):
+def cutouts_zip(eid: str, frame: str = "", include_excluded: bool = False, bands: bool = False):
     """The cut-outs of the frame mode as files: <batch>/<date>/<light>/<batch>_<date>_<light>_plant-NN.png
-    (RGBA, native size, alpha = the plant) + manifest.csv + README.txt. frame = one frame id, or all."""
+    (RGBA, native size, alpha = the plant) + manifest.csv + README.txt. frame = one frame id, or all.
+    bands=True adds, for every plant that has them, <name>_mask.png and <name>_L<nm>.png (16-bit, background 0,
+    value / 655.2 = reflectance %) and the mean reflectance of every band to the manifest."""
     import csv, io, tempfile, zipfile
     from starlette.background import BackgroundTask
     e = _404(lambda: store.load_exp(eid))
@@ -516,7 +747,7 @@ def cutouts_zip(eid: str, frame: str = "", include_excluded: bool = False):
     ppc = e.get("px_per_cm")
     tmp = tempfile.NamedTemporaryFile(prefix="cutouts_", suffix=".zip", dir=store.exp_dir(eid), delete=False)
     tmp.close()
-    rows, used = [], set()
+    rows, used, band_cols, n_band_files = [], set(), {}, 0
     with zipfile.ZipFile(tmp.name, "w", zipfile.ZIP_STORED) as z:
         for r in sorted(recs, key=lambda r: (str(r["meta"].get("date")), str(r["meta"].get("light")), r["meta"].get("plant", 0), r["id"])):
             m = r["meta"]
@@ -527,6 +758,19 @@ def cutouts_zip(eid: str, frame: str = "", include_excluded: bool = False):
                 path = path[:-4] + f"_{r['id']}.png"
             used.add(path)
             z.write(store.original_file(eid, r), path)
+            sv = {}
+            if bands:
+                crop = spectral.load_crop(eid, r["id"])
+                if crop is not None:
+                    pngs, mask_png = spectral.band_pngs(crop)
+                    z.writestr(path[:-4] + "_mask.png", mask_png)
+                    for nm, data in pngs:
+                        z.writestr(path[:-4] + f"_L{nm}.png", data)
+                    n_band_files += len(pngs)
+                    sp = r.get("spectral") or {}
+                    sv = dict(n_bands=len(pngs), spectral_px=sp.get("n_px"), dropped_bands=";".join(map(str, sp.get("dropped_bands") or [])),
+                              **{k: v for k, v in (sp.get("values") or {}).items() if k.startswith("refl_")})
+                    band_cols.update(sv)
             t = r.get("traits") or {}
             bx = m.get("frame_bbox") or [None] * 4
             rows.append(dict(file=path, image_id=r["id"], batch=m.get("batch"), date=m.get("date"), time=m.get("time"), light=m.get("light"),
@@ -534,9 +778,9 @@ def cutouts_zip(eid: str, frame: str = "", include_excluded: bool = False):
                              reviewed=r.get("reviewed", False), excluded=r.get("excluded", False), frame_file=m.get("frame_file"),
                              frame_x=bx[0], frame_y=bx[1], width_px=bx[2], height_px=bx[3], area_px=t.get("area"),
                              area_cm2=round(t["area"] / ppc / ppc, 4) if ppc and t.get("area") else None, px_per_cm=ppc,
-                             runs_out_of_photo=";".join(m.get("frame_touches") or []), touches_plants=";".join(map(str, m.get("frame_contacts") or []))))
+                             runs_out_of_photo=";".join(m.get("frame_touches") or []), touches_plants=";".join(map(str, m.get("frame_contacts") or [])), **sv))
         buf = io.StringIO()
-        w = csv.DictWriter(buf, fieldnames=list(rows[0]))
+        w = csv.DictWriter(buf, fieldnames=list(rows[0]) + [k for k in band_cols if k not in rows[0]], restval="")
         w.writeheader()
         w.writerows(rows)
         z.writestr("manifest.csv", "\ufeff" + buf.getvalue())
@@ -551,8 +795,17 @@ def cutouts_zip(eid: str, frame: str = "", include_excluded: bool = False):
             "  runs_out_of_photo = 植株超出照片的哪一邊（面積是低估值）、touches_plants = 和哪幾株相接（分界是估計的或手動畫的）。",
             f"比例尺：{ppc} px/cm（area_cm2 = area_px ÷ px/cm²）。" if ppc else "比例尺：這個實驗還沒設定，所以只有像素。影像是原尺寸，之後量到 px/cm 就能換算：面積 cm² = 像素數 ÷ (px/cm)²。",
             "area_px 是 app 量測用的面積（去掉小碎點、補上小洞之後），可能和 PNG 裡不透明的像素數差一點。",
-        ]))
-    stem = f"cutouts_{eid}" + (f"_{frame}" if frame else "")
+        ] + ([
+            "",
+            f"反射光譜（共 {n_band_files} 個波段檔）：有波段照片的植株，另有",
+            "  <檔名>_mask.png   8-bit，255 = 這一株的像素",
+            "  <檔名>_L<波長>.png 16-bit 灰階，每個波段一張，和彩色 PNG 同樣大小、同一個像素格；植株以外是 0。",
+            "  每個波段都是同一個刻度：反射率(%) = 像素值 ÷ 655.2（等於 像素值 ÷ 16 ÷ 4095 × 100；檔頭的 sBIT = 12）。",
+            "  儀器原始檔各波段的刻度不同（檔頭 sBIT 是 11 或 12），這裡已經換成同一個刻度，不需要再看檔頭。",
+            "  manifest.csv 的 refl_<波長> = 這一株在該波段的平均反射率(%)，用的是遮罩去掉最外圈一個像素後的像素（spectral_px 個）；",
+            "  dropped_bands = 該波段照片過曝（這一株超過 1% 的像素達到上限），平均值留空，波段檔仍然附上。",
+        ] if n_band_files else [])))
+    stem = f"cutouts_{'with_bands_' if bands and n_band_files else ''}{eid}" + (f"_{frame}" if frame else "")
     return FileResponse(tmp.name, media_type="application/zip", filename=f"{stem}.zip", background=BackgroundTask(lambda: Path(tmp.name).unlink(missing_ok=True)))
 
 
@@ -689,6 +942,141 @@ def exp_export(eid: str, conditions: str = "", control: str = "", include_unrevi
     data = export_xlsx(eid, _conds(conditions), control or None, include_unreviewed)
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="canopy_{e["id"]}.xlsx"'})
+
+
+# ---------------- harvest records, grade, plant age, data package (harvest.py, dataset.py) ----------------
+class Day0(BaseModel):
+    kind: Optional[str] = None               # transplant | sowing
+    dates: Optional[dict] = None             # {batch: "YYYY-MM-DD"}; "" clears
+
+
+class HarvestImport(BaseModel):
+    mapping: dict                            # {header: batch | light | plant | id | grade | measure | skip}
+    sheet: Optional[str] = None
+    header_row: Optional[int] = None
+    fixed_batch: Optional[str] = None
+    replace: bool = False
+
+
+class Grading(BaseModel):
+    grade_from: Optional[str] = None         # column | rule | None (= the grade column when the table has one)
+    rule: Optional[List[dict]] = None        # [{key, op, value}]: every condition must hold
+    good_values: Optional[List[str]] = None  # which spellings of the grade column mean good (None = the usual words)
+
+
+def _400(fn):
+    try:
+        return fn()
+    except KeyError as ex:
+        raise HTTPException(404, f"not found: {ex}")
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+
+
+@app.get("/api/exps/{eid}/harvest")
+def harvest_get(eid: str):
+    return _404(lambda: harvest.overview(eid))
+
+
+@app.put("/api/exps/{eid}/day0")
+def day0_set(eid: str, body: Day0):
+    _400(lambda: harvest.set_day0(eid, body.kind, body.dates))
+    return harvest.overview(eid)
+
+
+@app.post("/api/exps/{eid}/harvest/preview")
+async def harvest_preview(eid: str, file: Optional[UploadFile] = File(None), sheet: str = Form(""), header_row: int = Form(0)):
+    """Upload the lab's harvest table (or, without a file, read the one uploaded before with another sheet / header row)."""
+    _404(lambda: store.load_exp(eid))
+    data = await file.read() if file is not None else None
+    if data is not None and len(data) > 20 * 1024 * 1024:
+        raise HTTPException(400, "檔案超過 20 MB：採收表不應該這麼大")
+    return _400(lambda: harvest.preview(eid, file.filename if file is not None else "", data, sheet or None, header_row or None))
+
+
+@app.post("/api/exps/{eid}/harvest/import")
+def harvest_import(eid: str, body: HarvestImport):
+    return _400(lambda: harvest.import_table(eid, body.mapping, body.sheet, body.header_row, body.fixed_batch, body.replace))
+
+
+@app.put("/api/exps/{eid}/harvest/grading")
+def harvest_grading(eid: str, body: Grading):
+    _400(lambda: harvest.set_grading(eid, body.grade_from, body.rule, body.good_values))
+    return harvest.overview(eid)
+
+
+class LightGrid(BaseModel):
+    channels: Optional[List[dict]] = None    # the columns of the grid: [{key, name, unit, kind, par, note}]
+    values: Optional[dict] = None            # {"batch\ttreatment": {channel key: cell}}
+    photoperiod: Optional[dict] = None       # {batch: hours of light per day}
+
+
+@app.get("/api/exps/{eid}/light")
+def light_get(eid: str):
+    """Light conditions typed in for every batch + treatment (lightrec.py)."""
+    _404(lambda: store.load_exp(eid))
+    return lightrec.overview(eid)
+
+
+@app.put("/api/exps/{eid}/light")
+def light_put(eid: str, body: LightGrid):
+    _400(lambda: lightrec.save(eid, body.channels, body.values, body.photoperiod))
+    return lightrec.overview(eid)
+
+
+class ColumnEdit(BaseModel):
+    key: str
+    new_key: Optional[str] = None            # name in the exports (without harvest_)
+    name: Optional[str] = None               # name shown in the app
+    note: Optional[str] = None               # what the column is; goes to columns.csv
+
+
+@app.put("/api/exps/{eid}/harvest/column")
+def harvest_column(eid: str, body: ColumnEdit):
+    _400(lambda: harvest.set_column(eid, body.key, body.new_key, body.name, body.note))
+    return harvest.overview(eid)
+
+
+class Alias(BaseModel):
+    alias: dict                              # {treatment name in the table: treatment of the experiment, "" = forget}
+
+
+@app.put("/api/exps/{eid}/harvest/alias")
+def harvest_alias(eid: str, body: Alias):
+    """Which treatment of the experiment a name of the harvest table means (Light01 = A-1)."""
+    _400(lambda: harvest.set_alias(eid, body.alias))
+    return harvest.overview(eid)
+
+
+@app.delete("/api/exps/{eid}/harvest")
+def harvest_clear(eid: str):
+    """Takes the harvest table out of the experiment (the file is kept in the experiment folder under another name)."""
+    _404(lambda: harvest.clear(eid))
+    return harvest.overview(eid)
+
+
+@app.get("/api/exps/{eid}/harvest/template.xlsx")
+def harvest_template(eid: str):
+    e = _404(lambda: store.load_exp(eid))
+    data = _400(lambda: harvest.template_xlsx(eid))
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="harvest_{e["id"]}.xlsx"'})
+
+
+@app.get("/api/exps/{eid}/dataset")
+def dataset_summary(eid: str):
+    return _404(lambda: dataset.summary(eid))
+
+
+@app.get("/api/exps/{eid}/dataset.zip")
+def dataset_zip(eid: str, images: bool = True, bands: bool = False, include_excluded: bool = False):
+    """The data package for model training: plants.csv (one row per plant per date, with day, harvest record and
+    grade), harvest.csv, columns.csv, README.txt and, with images, every plant's picture and mask (dataset.py)."""
+    from starlette.background import BackgroundTask
+    e = _404(lambda: store.load_exp(eid))
+    path = _400(lambda: dataset.build_zip(eid, APP_VERSION, images, bands, include_excluded))
+    return FileResponse(path, media_type="application/zip", filename=f"dataset_{e['id']}.zip",
+                        background=BackgroundTask(lambda: Path(path).unlink(missing_ok=True)))
 
 
 # ---------------- built front end ----------------

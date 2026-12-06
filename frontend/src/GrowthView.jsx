@@ -68,7 +68,7 @@ export default function GrowthView({ exp, mode, trait, label, fmtV, inclUnrev, p
             {l in slots && <span className="lckey" style={{ background: SERIES[slots[l]] }} />}{l}</button>)}
         </div>
       </div>
-      <div className="plotwrap"><LineChart dates={g.dates} series={series} label={label} fmt={fmtV} whiskers={shown.length <= 4} mark={ch ? [ch.d0, ch.d1] : []} /></div>
+      <div className="plotwrap"><LineChart dates={g.dates} series={series} label={label} fmt={fmtV} xSub={daySub(g)} xTitle={dayTitle(g)} whiskers={shown.length <= 4} mark={ch ? [ch.d0, ch.d1] : []} /></div>
       <p className="legendline small">每個點 = 那一天這個處理所有植株的平均{shown.length <= 4 ? '，直線 = ± 1 個標準差' : '（線多於 4 條時不畫標準差，數字在下面的表）'} · 橫軸照實際日期排 · 滑過圖看每個處理當天的數值</p>
       <label className="chk small"><input type="checkbox" checked={showTable} onChange={e => setShowTable(e.target.checked)} /> 顯示數字表</label>
       {showTable && <div className="tbl"><table>
@@ -127,7 +127,7 @@ export default function GrowthView({ exp, mode, trait, label, fmtV, inclUnrev, p
       </div>
     </div>
     {!mine.length ? <p className="muted">這個處理沒有帶株號的植株，沒辦法一株一株追蹤。</p> : <>
-      <div className="plotwrap"><LineChart dates={g.dates} series={series} label={label} fmt={fmtV} active={plant} onPick={k => setPlant(k === plant ? null : k)} /></div>
+      <div className="plotwrap"><LineChart dates={g.dates} series={series} label={label} fmt={fmtV} xSub={daySub(g)} xTitle={dayTitle(g)} active={plant} onPick={k => setPlant(k === plant ? null : k)} /></div>
       <p className="legendline small">灰線 = 一株（滑過去會變色，點一下選它，下面出現它每一天的樣子）· 粗線 = 這個處理的平均 · 橫軸照實際日期排</p>
       {sel && <div className="condblock">
         <div className="ch"><b>{one} 第 {sel.plant} 株</b><span className="muted small">每個日期切出的影像；點一下看大圖</span>
@@ -163,3 +163,7 @@ function Notes({ g }) {
     <div className="note">⚠️ {g.note}</div>
   </>
 }
+
+// With a transplanting / sowing date set for the batch (step 5), the dates of the charts also say the age of the plants.
+const daySub = g => (Object.keys(g.days || {}).length ? d => (g.days[d] != null ? `${g.days[d]} 天` : '') : undefined)
+const dayTitle = g => (Object.keys(g.days || {}).length ? `日期，下面一行是${{ sowing: '播種', start: '實驗開始' }[g.day0_kind] || '定植'}後天數` : undefined)
