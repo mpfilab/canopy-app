@@ -65,13 +65,17 @@ def list_exps():
     return sorted(out, key=lambda e: e["created"], reverse=True)
 
 
-def new_exp(name, notes=""):
+def new_exp(name, notes="", plant_type=None, stress=False):
     slug = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_")[:30] or "exp"
     eid = f"{datetime.datetime.now():%Y%m%d_%H%M%S}_{slug}"
     d = exp_dir(eid)
     (d / "images").mkdir(parents=True)
     e = dict(id=eid, name=name, notes=notes, created=now(), px_per_cm=None, scale=None, control=None,
              defaults=dict(DEFAULTS), next_img=1)
+    if plant_type:
+        e["plant_type"] = plant_type
+    if stress:                                    # v0.16: yellow / brown tissue counts as plant (seg_frame.yellow_brown)
+        e["stress"] = True
     _write_json(d / "exp.json", e)
     return e
 
@@ -113,6 +117,10 @@ def update_exp(eid, **kw):
         for k in ("name", "notes", "control", "control_light"):
             if k in kw and kw[k] is not None:
                 e[k] = kw[k] if kw[k] != "" else None
+        if kw.get("plant_type"):                  # checked by the caller against planttypes.TYPES
+            e["plant_type"] = kw["plant_type"]
+        if kw.get("stress") is not None:
+            e["stress"] = bool(kw["stress"])
         if kw.get("defaults"):
             e["defaults"].update({k: v for k, v in kw["defaults"].items() if k in DEFAULTS})
         save_exp(e)

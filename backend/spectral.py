@@ -221,6 +221,43 @@ def delete_for(eid, relpath):
         _BY_CAPTURE.pop(eid, None)
 
 
+# ---------------------------------------------------------------- colour photo from bands
+
+# The instrument builds its colour photo from three bands (Color.ini: R = L630, G = L540, B = L450) and does not always
+# save it: on 2026-12-12, 1,070 of 2,600 captures on the instrument computer had band photos only. The curve below is
+# what the instrument's program does to reflectance (0-1) to get the 8-bit value: read off three of its own colour
+# photos next to their band photos (lettuce 2026-06-02, tomato 2026-09-11, banana leaf 2026-10-08; the three agree to
+# within one grey level at every point, every channel the same curve). It tops out at reflectance 0.59.
+COLOUR_BANDS = dict(r=630, g=540, b=450)
+_CURVE = [(0.0, 0), (0.0045, 4), (0.009, 11), (0.0125, 17), (0.0174, 21), (0.021, 26), (0.025, 30), (0.0288, 33), (0.0326, 37),
+          (0.0376, 40), (0.0414, 43), (0.0452, 47), (0.0485, 49), (0.0547, 53), (0.0647, 60), (0.0749, 68), (0.0851, 73),
+          (0.0952, 79), (0.1051, 84), (0.1149, 90), (0.125, 94), (0.1352, 100), (0.1453, 106), (0.1551, 109), (0.165, 115),
+          (0.1749, 118), (0.1848, 123), (0.1949, 127), (0.2122, 135), (0.2374, 144), (0.2627, 155), (0.2859, 163),
+          (0.3122, 172), (0.3376, 181), (0.3628, 189), (0.3869, 196), (0.4104, 204), (0.4362, 212), (0.4617, 221),
+          (0.4863, 228), (0.5106, 234), (0.5365, 242), (0.5648, 250), (0.59, 255)]
+
+
+def colour_from_reflectance(r, g, b):
+    """Three reflectance pictures (0-1) -> 8-bit BGR picture, through the instrument's own curve."""
+    xs, ys = np.array([p[0] for p in _CURVE], np.float32), np.array([p[1] for p in _CURVE], np.float32)
+    return np.dstack([np.interp(c, xs, ys) for c in (b, g, r)]).round().astype(np.uint8)
+
+
+def compose_colour(d, info):
+    """Colour photo of a capture from its band photos in folder `d` (info = its info.json), or None when one of the
+    three bands is missing or of another size."""
+    need = [str(COLOUR_BANDS[c]) for c in "rgb"]
+    if any(n not in info["bands"] for n in need) or len({tuple(info["bands"][n]["size"]) for n in need}) != 1:
+        return None
+    chans = []
+    for n in need:
+        dn = cv2.imread(str(d / f"L{n}.png"), cv2.IMREAD_UNCHANGED)
+        if dn is None:
+            return None
+        chans.append(reflectance(dn, info["bands"][n]["sbit"]))
+    return colour_from_reflectance(*chans)
+
+
 # ---------------------------------------------------------------- numbers
 
 def reflectance(dn, sbit):
@@ -417,38 +454,35 @@ def delete_frame_bands(eid, relpaths):
     return freed
 
 
-def index_map(crop, key, lo=None, hi=None, side=640):
+def index_map(crop, key, lo=None, hi=None, side=640, cmap="viridis", bar=True):
     """Picture of one value over the plant (a band's reflectance in %, or an index): where on the leaves it is high or
-    low. Colours run from lo to hi (default: the 2nd to 98th percentile of this plant's pixels); a bar shows the scale.
-    Same idea as PlantCV's visualize.pseudocolor. Returns (BGR image, lo, hi) or None when the value cannot be computed."""
-    m = crop["mask"] > 0
-    nm = [int(x) for x in crop["nm"]]
-    if key.startswith("refl_"):
-        w = int(key[5:])
-        if w not in nm:
-            return None
-        v = crop["data"][..., nm.index(w)].astype(np.float32) / UNIT * 100
-    else:
-        row = next((r for r in indices.rows(nm) if r["key"] == key and r.get("available")), None)
-        if row is None:
-            return None
-        v = indices.pixel_values(row, {w: crop["data"][..., j].astype(np.float32) / UNIT for j, w in enumerate(nm)}).astype(np.float32)
-    ok = m & np.isfinite(v)
+    low. Colours run from lo to hi (default: the 2nd to 98th percentile of this plant's pixels); values outside get
+    the end colours. Same idea as PlantCV's visualize.pseudocolor. bar=True adds a colour bar on the right;
+    bar=False gives the picture alone, pixel for pixel on the cut-out's grid when side is None (the page draws markers
+    over it). Returns (BGR image, lo, hi) or None when the value cannot be computed."""
+    import display
+    got = display.pixel_values(crop, key)
+    if got is None:
+        return None
+    v, ok = got
     if not ok.any():
         return None
     lo = float(np.percentile(v[ok], 2)) if lo is None else float(lo)
     hi = float(np.percentile(v[ok], 98)) if hi is None else float(hi)
     if hi <= lo:
         hi = lo + 1e-6
-    g = np.clip((v - lo) / (hi - lo) * 255, 0, 255)
-    g[~ok] = 0
-    img = cv2.applyColorMap(g.astype(np.uint8), cv2.COLORMAP_VIRIDIS)
+    table = display.lut(cmap if cmap in display.CMAPS else "viridis")
+    g = np.clip((np.where(ok, v, lo) - lo) / (hi - lo) * 255, 0, 255)
+    img = table[g.astype(np.uint8)]
     img[~ok] = (28, 28, 28)
-    f = side / max(img.shape[:2])
-    img = cv2.resize(img, (max(1, int(round(img.shape[1] * f))), max(1, int(round(img.shape[0] * f)))), interpolation=cv2.INTER_NEAREST if f > 1 else cv2.INTER_AREA)
-    bar = cv2.applyColorMap(np.tile(np.linspace(255, 0, img.shape[0], dtype=np.uint8)[:, None], (1, 22)), cv2.COLORMAP_VIRIDIS)
+    if side:
+        f = side / max(img.shape[:2])
+        img = cv2.resize(img, (max(1, int(round(img.shape[1] * f))), max(1, int(round(img.shape[0] * f)))), interpolation=cv2.INTER_NEAREST if f > 1 else cv2.INTER_AREA)
+    if not bar:
+        return np.ascontiguousarray(img), lo, hi
+    strip = table[np.tile(np.linspace(255, 0, img.shape[0]).round().astype(np.uint8)[:, None], (1, 22))]
     pad = np.full((img.shape[0], 96, 3), 28, np.uint8)
-    pad[:, 10:32] = bar
+    pad[:, 10:32] = strip
     fmt = lambda x: f"{x:.1f}" if abs(x) >= 10 else f"{x:.3f}"
     for y, t in ((16, fmt(hi)), (img.shape[0] // 2 + 5, fmt((lo + hi) / 2)), (img.shape[0] - 8, fmt(lo))):
         cv2.putText(pad, t, (36, y), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (235, 235, 235), 1, cv2.LINE_AA)

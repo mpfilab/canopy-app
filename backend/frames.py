@@ -19,6 +19,7 @@ import numpy as np
 
 import library
 import naming
+import planttypes
 import seg_frame
 import spectral
 import store
@@ -59,6 +60,7 @@ def summary(rec, eid=None):
         cut = dict(cut, images={k: i for k, i in cut["images"].items() if store.img_path(eid, i, "json").exists()})
     return dict(id=rec["id"], filename=rec["filename"], relpath=rec["relpath"], size=rec["size"], rev=rec["rev"],
                 meta=rec["meta"], error=rec.get("error"), hold=bool(rec.get("hold")), seeds_auto=bool(rec.get("seeds_auto")),
+                composed=rec.get("composed") or None,
                 n_regions=len(rec.get("regions") or []), n_bands=spectral.band_count(eid, rec["relpath"])[0] if eid else 0, bands_deleted=spectral.band_count(eid, rec["relpath"])[1] if eid else False,
                 plants=[p["plant"] for p in res.get("plants", []) if p["area"]],
                 n_contacts=len(res.get("contacts", [])), unassigned_px=res.get("unassigned_px", 0),
@@ -105,7 +107,8 @@ def _number(points, start, how=None):
 def _run(eid, rec, bgr=None, auto=False):
     """(Re)assign the plant pixels with the record's seeds (auto=True: propose the seeds first) and redraw."""
     bgr = read_bgr(eid, rec) if bgr is None else bgr
-    params = dict(seg_frame.DEFAULTS, **rec.get("params", {}))
+    params = dict(seg_frame.DEFAULTS, **planttypes.frame_params(store.load_exp(eid)))        # the experiment's plant type, then the frame's own settings
+    params.update(rec.get("params", {}))
     try:
         mask = seg_frame.plant_pixels(bgr, params)
         if auto:
@@ -182,12 +185,19 @@ def set_layout(eid, n_plants, order, apply="uncut"):
         return dict(layout=get_layout(e), changed=out)
 
 
-def add(eid, filename, data, relpath=None):
+def add(eid, filename, data, relpath=None, composed=None):
+    """composed = dict(r, g, b) when the photo was put together from band photos (compose_missing), else None."""
     sha1 = hashlib.sha1(data).hexdigest()
     with store.lock(eid):
         for r in list_frames(eid):
             if r["sha1"] == sha1:
                 return dict(r, duplicate=True)
+        if not composed:                          # the instrument's own colour photo arrived after one was composed for that capture
+            rel_new = (relpath or "").replace("\\", "/").strip("/") or Path(filename).name
+            for r in list_frames(eid):
+                if r.get("composed") and not r.get("cut") and spectral.capture_of(r["relpath"]) == spectral.capture_of(rel_new):
+                    for f in _dir(eid).glob(f"{store._safe_id(r['id'])}.*"):
+                        f.unlink()
         e = store.load_exp(eid)
         fid = f"f{e.get('next_frame', 1):04d}"
         e["next_frame"] = e.get("next_frame", 1) + 1
@@ -196,6 +206,8 @@ def add(eid, filename, data, relpath=None):
         rel = (relpath or "").replace("\\", "/").strip("/") or Path(filename).name
         rec = dict(id=fid, filename=Path(filename).name, relpath=rel, ext=ext, sha1=sha1, added=store.now(),
                    meta=guess_meta(filename, rel), params={}, seeds=[], regions=[], seeds_auto=True, rev=0, cut=None, edits=[])
+        if composed:
+            rec["composed"] = dict(composed)
         path(eid, fid, "orig." + ext).write_bytes(data)
         try:
             bgr = read_bgr(eid, rec)
@@ -213,6 +225,70 @@ def add(eid, filename, data, relpath=None):
         if n:
             rec["params"]["n_plants"] = int(n)
         return _run(eid, rec, bgr, auto=True)
+
+
+def compose_missing(eid):
+    """Captures that came with band photos but without a colour photo (the instrument does not always save one): put a
+    colour photo together from three bands (spectral.compose_colour) and add it as a frame, marked `composed`.
+    Returns dict(made=[frame ids], short=[captures without the three bands])."""
+    root = store.exp_dir(eid) / "bands"
+    made, short = [], []
+    if not root.exists():
+        return dict(made=made, short=short)
+    with store.lock(eid):
+        have = {spectral.band_dir(eid, r["relpath"]).name for r in list_frames(eid)}
+        todo = [(json.loads(f.read_text()), f.parent) for f in root.glob("*/info.json") if f.parent.name not in have]
+        for info, d in sorted(todo, key=lambda t: (t[0].get("folder") or "", t[0]["capture"])):          # in capture order, like an upload
+            if info.get("frames_deleted"):
+                continue
+            bgr = spectral.compose_colour(d, info)
+            if bgr is None:
+                short.append(info["capture"])
+                continue
+            name = f"{info['capture']}__Color.png"
+            rec = add(eid, name, cv2.imencode(".png", bgr)[1].tobytes(), f"{info['folder']}/{name}" if info.get("folder") else name,
+                      composed={k: int(v) for k, v in spectral.COLOUR_BANDS.items()})
+            made.append(rec["id"])
+    return dict(made=made, short=short)
+
+
+def retype(eid):
+    """The experiment's plant type changed: find the plants again in the photos nobody has worked on (not cut, or
+    changed since the cut; seeds still the automatic ones; no hand-drawn regions). Returns the number of photos redone."""
+    n = 0
+    with store.lock(eid):
+        for rec in list_frames(eid):
+            cut_ = rec.get("cut")
+            if (cut_ and cut_["rev"] == rec["rev"]) or not rec.get("seeds_auto") or rec.get("regions") or not rec.get("size"):
+                continue
+            update(eid, rec["id"], auto=True)
+            n += 1
+    return n
+
+
+def restress(eid):
+    """The experiment's stress option was switched: find the plant pixels of every photo again with the new rule. The
+    seeds, hand-drawn regions and plant numbers stay as they are. A photo in which no pixel moved keeps its revision,
+    so its cut-outs stay valid; the others show as "changed since the cut" and are cut again by the user.
+    Returns dict(frames=n looked at, changed=n whose plants changed, recut=n of those that had cut-outs)."""
+    n = changed = recut = 0
+    with store.lock(eid):
+        for rec in list_frames(eid):
+            if not rec.get("size") or not rec.get("result"):
+                continue
+            f = path(eid, rec["id"], "labels.png")
+            old = cv2.imread(str(f), cv2.IMREAD_UNCHANGED) if f.exists() else None
+            rev, cut_ = rec.get("rev", 0), rec.get("cut")
+            rec = _run(eid, rec)
+            n += 1
+            new = cv2.imread(str(f), cv2.IMREAD_UNCHANGED) if not rec.get("error") else None
+            if old is not None and new is not None and old.shape == new.shape and np.array_equal(old, new):
+                rec["rev"] = rev
+                _save(eid, rec)
+            else:
+                changed += 1
+                recut += bool(cut_ and cut_["rev"] == rev)
+    return dict(frames=n, changed=changed, recut=recut)
 
 
 def _clean_seeds(seeds, w, h):
@@ -399,7 +475,8 @@ def cut(eid, fid):
             folder = "/".join(x for x in (m.get("batch"), m.get("date"), m.get("light")) if x) or "frames"
             rel = f"{folder}/plant-{k:02d}/{name}"
             meta = dict(batch=m.get("batch"), date=m.get("date"), time=m.get("time"), light=m.get("light"), plant=k,
-                        image_source="frame_cut", frame_id=fid, frame_file=rec["relpath"], frame_bbox=bbox,
+                        image_source="frame_cut", colour_from="bands" if rec.get("composed") else None,
+                        frame_id=fid, frame_file=rec["relpath"], frame_bbox=bbox,
                         frame_touches=p["touches"], frame_contacts=sorted(touching.get(k, [])), frame_rev=rec["rev"])
             meta = {a: b for a, b in meta.items() if b not in (None, "")}
             r = store.add_image(eid, name, buf.tobytes(), rel, meta=meta, params=dict(trust_mask=True), allow_duplicate=True)

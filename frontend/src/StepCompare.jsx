@@ -3,11 +3,13 @@ import BoxPlot from './BoxPlot.jsx'
 import { api, num, pfmt, imgUrl } from './lib.js'
 import { StepIntro, PlantStrip } from './ui.jsx'
 import Lightbox from './Lightbox.jsx'
+import MarkerView from './MarkerView.jsx'
 import GrowthView from './GrowthView.jsx'
 import SpectrumView from './SpectrumView.jsx'
 import IndexManager from './IndexManager.jsx'
 
 const SHEETS = [
+  ['markers', '有放標記的實驗才有：每個標記一列（哪一株、名稱、形狀與大小、面積、各波段反射率與各指數的平均和 SD）'],
   ['README', '注意事項（統計限制、單位、未納入的照片數）'],
   ['per_plant', '每株一列：條件、批次／日期／光照／株號、所有數值（有波段照片時含各波段反射率與光譜指數）、是否超出畫面、人工修改次數；在「⑤ 採收與資料包」填了定植日、匯入採收表後，再多日齡 day、採收數值 harvest_… 和評級 grade'],
   ['per_condition', '每個條件 × 每個數值：n、平均、SD、SE、Δ%、Dunnett p'],
@@ -90,7 +92,10 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
   const specIdx = spectralKeys.filter(k => !k.startsWith('refl_')), specBands = spectralKeys.filter(k => k.startsWith('refl_'))
   useEffect(() => { if (!exp.px_per_cm && /_cm2?$/.test(trait)) setTrait(trait.replace(/_cm2?$/, '')) }, [exp.px_per_cm, trait])
   const ix = idx?.[trait]
-  const doc = meta?.trait_docs?.[baseTrait] ?? (ix ? { meaning: ix.meaning || '（沒有填說明）', how: '每個像素先用反射率（0–1）算出指數，再對這一株的像素取平均。',
+  const typeNote = exp.plant_type && exp.plant_type !== meta?.plant_types?.default ? meta?.plant_types?.notes?.[exp.plant_type]?.[baseTrait] : null
+  const typeName = meta?.plant_types?.types?.find(t => t.key === exp.plant_type)?.zh
+  const doc0 = meta?.trait_docs?.[baseTrait]
+  const doc = (doc0 ? { ...doc0, ...(typeNote || {}) } : null) ?? (ix ? { meaning: ix.meaning || '（沒有填說明）', how: '每個像素先用反射率（0–1）算出指數，再對這一株的像素取平均。',
     formula: `${ix.formula}  （${ix.source || '自訂'}）${Object.entries(ix.uses || {}).some(([w, b]) => +w !== b) ? '  實際用的波段：' + Object.entries(ix.uses).filter(([w, b]) => +w !== b).map(([w, b]) => `R${w}→${b} nm`).join('、') : ''}`,
     caveat: ix.note || '—' } : meta?.spectral?.docs?.[trait])
 
@@ -120,15 +125,16 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
           <>看圖和表，再按 <b>下載 Excel</b>（所有指標都會在裡面，不只目前這一個）。</>,
         ]} />
 
-      {(byDate || hasSpec) && <div className="modesw">
+      <div className="modesw">
         <span className="small muted">要比什麼？</span>
         <div className="seg">
           <button className={mode === 'treat' ? 'on' : ''} onClick={() => setMode('treat')}>比處理<small>同一天，不同處理</small></button>
           {byDate && <button className={mode === 'time' ? 'on' : ''} onClick={() => setMode('time')}>比時間<small>每個處理的生長曲線</small></button>}
           {byDate && <button className={mode === 'plant' ? 'on' : ''} onClick={() => setMode('plant')}>比植株<small>同一個處理，每一株</small></button>}
           {hasSpec && <button className={mode === 'spec' ? 'on' : ''} onClick={() => setMode('spec')}>看光譜<small>每個處理的反射率曲線</small></button>}
+          <button className={mode === 'mark' ? 'on' : ''} onClick={() => setMode('mark')}>看標記<small>你在植株上圈的區域、葉片</small></button>
         </div>
-      </div>}
+      </div>
       {byDate && mode === 'treat' && <div className="chips daypick">
         <span className="small muted">看哪一天：</span>
         {dims.date.map(d => <button key={d} className={`chip ${quick.date === d ? 'on' : ''}`} onClick={() => pickQuick('date', d)}>{d.replace(/-/g, '').slice(-4)}</button>)}
@@ -141,7 +147,9 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
         <button style={{ marginLeft: 10 }} onClick={recompute} disabled={!!busy}>{busy || '用新公式重新計算'}</button></p></div>}
       {showIdx && <IndexManager onClose={changed => { setShowIdx(false); if (changed) { loadIdx(); recompute() } }} />}
       {mode === 'spec' && <SpectrumView key={tick} exp={exp} inclUnrev={inclUnrev} setInclUnrev={setInclUnrev} setErr={setErr} openGuide={openGuide} />}
-      {mode !== 'spec' && <div className={`settings3 ${mode !== 'treat' ? 'two' : ''}`}>
+      {mode === 'mark' && <MarkerView key={`m${tick}${lb ? 0 : 1}`} exp={exp} images={images} meta={meta} setErr={setErr} openGuide={openGuide}
+        openLb={(items, start, tab) => setLb({ items, start, tab })} />}
+      {mode !== 'spec' && mode !== 'mark' && <div className={`settings3 ${mode !== 'treat' ? 'two' : ''}`}>
         {mode === 'treat' && <div className="setbox">
           <h4>1 · 對照組</h4>
           <select value={control} onChange={e => patchExp({ control: e.target.value, control_light: lightOf(e.target.value) })}>
@@ -156,11 +164,12 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
             {specIdx.length > 0 && <optgroup label="光譜指數（PlantCV 定義，可修改）">{specIdx.map(t => <option key={t} value={t}>{labelOf(t)}</option>)}</optgroup>}
             {specBands.length > 0 && <optgroup label="各波段反射率 (%)">{specBands.map(t => <option key={t} value={t}>{labelOf(t)}</option>)}</optgroup>}</select>
           {doc && <div className="tdoc">
+            {typeNote && <p className="small"><span className="typetag">{typeName}</span> 這個實驗的植物類型是{typeName}：下面「代表什麼」「注意」是這種植物的解讀，和萵苣不一樣。</p>}
             <p><span className="k">代表什麼</span>{doc.meaning}</p>
             <p><span className="k">怎麼量</span>{doc.how}</p>
             {isSpec && <p><span className="k">公式</span>{doc.formula}</p>}
             <p><span className="k">注意</span>{doc.caveat}</p>
-            <a href="#" onClick={e => { e.preventDefault(); openGuide(isSpec ? 'spectral' : 'traits') }}>{isSpec ? '光譜怎麼算 →' : '看圖解 →'}</a>
+            <a href="#" onClick={e => { e.preventDefault(); openGuide(isSpec ? 'spectral' : typeNote ? 'types' : 'traits') }}>{isSpec ? '光譜怎麼算 →' : '看圖解 →'}</a>
           </div>}
           {hasSpec && <div className="ctrl" style={{ marginBottom: 0 }}><button className="ghost small" onClick={() => setShowIdx(true)}>✎ 指數公式（新增／修改／刪除）</button></div>}
           {!hasSpec && images.some(i => /colou?r/i.test(i.filename || '')) && <p className="small muted" style={{ margin: '8px 0 0' }}>選單裡沒有<b>光譜指數</b>和<b>各波段反射率</b>：這個實驗的植株只有彩色照片，沒有波段照片（<code>…__L630.png</code>）。
@@ -240,7 +249,7 @@ export default function StepCompare({ exp, images, conditions, meta, patchExp, s
         <details><summary className="small">Excel 裡有哪些分頁</summary>
           <table className="mini"><tbody>{SHEETS.map(([s, d]) => <tr key={s}><td style={{ textAlign: 'left' }}><code>{s}</code></td><td style={{ textAlign: 'left' }}>{d}</td></tr>)}</tbody></table></details>
       </div>
-      {lb && <Lightbox eid={exp.id} items={lb.items} start={lb.start} meta={meta} highlight={baseTrait}
+      {lb && <Lightbox eid={exp.id} items={lb.items} start={lb.start} startTab={lb.tab} meta={meta} highlight={baseTrait}
         onClose={() => setLb(null)} onEdit={id => { setLb(null); openImage(id) }} />}
     </section>
   )

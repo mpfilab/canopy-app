@@ -1,11 +1,14 @@
 import { useEffect } from 'react'
 import { EccentricityFigure, ColourFigure, SpectrumFigure, BandStrip } from './GuideFigures.jsx'
+import { GroupingFigure, SolidityTypeFigure, ComposeFigure, TypeIcon, StressFigure, StressIcon } from './PlantType.jsx'
+import { ScaleFigure, MarkerShapesFigure, SameSizeFigure } from './MarkerFigures.jsx'
+import { ColourBar } from './MarkerTool.jsx'
 
 // In-app user guide + methods. Trait / flag / segmentation texts come from the API (/api/meta),
 // the same source as the Excel how_measured sheet, so the two cannot drift apart.
 const TOC = [
   ['quick', '快速開始'], ['photos', '照片要準備成什麼樣子'], ['seg', '電腦怎麼找植株'], ['flags', '黃框是什麼意思'],
-  ['traits', '每個數值怎麼量'], ['stats', '統計怎麼算、要注意什麼'], ['scale', '比例尺：把像素換成公分'], ['excel', 'Excel 各分頁'], ['library', '影像資料庫與自動標記'], ['tray', '整盤模式'], ['frames', '整張切株：從原始照片切出每一株'], ['spectral', '反射光譜與光譜指數'], ['harvest', '採收紀錄、好／不好與資料包'],
+  ['traits', '每個數值怎麼量'], ['stats', '統計怎麼算、要注意什麼'], ['scale', '比例尺：把像素換成公分'], ['excel', 'Excel 各分頁'], ['library', '影像資料庫與自動標記'], ['tray', '整盤模式'], ['frames', '整張切株：從原始照片切出每一株'], ['spectral', '反射光譜與光譜指數'], ['harvest', '採收紀錄、好／不好與資料包'], ['types', '植物類型（香蕉）與沒有彩色照片的拍攝'], ['markers', '指數圖的顏色與標記'], ['stress', '逆境試驗：黃化、褐化也算植株'],
 ]
 
 export default function Guide({ meta, anchor, back }) {
@@ -23,7 +26,7 @@ export default function Guide({ meta, anchor, back }) {
         <ol className="howto big">
           <li><b>建立實驗</b>：上方輸入名稱 → 建立新實驗。一個實驗 = 一次要一起比較的照片。</li>
           <li><b>① 上傳</b>：選擇資料夾。上傳時電腦自動圈出每張的植株；資料夾照儀器命名（<code>A-1/2026-06-08_13-48-07/plant-03/Color.png</code> 或 <code>0608 A1</code>）會自動標記光照、日期、株號。也可以從「資料庫」頁直接匯入。</li>
-          <li><b>② 檢查圈選</b>：只看黃框。每張會寫「這是什麼意思／你要做什麼」；圈得對按 Enter，圈錯就點區塊切換，壞照片按排除。</li>
+          <li><b>② 檢查圈選</b>：只看黃框。每張會寫「這是什麼意思／你要做什麼」；圈得對按 Enter，圈錯就點區塊切換，壞照片按排除。圖可以<b>放大</b>（滑鼠滾輪，或右上角的 ＋／－；放大後按住拖曳移動），「原圖」分頁是沒有上色的彩色照片。</li>
           <li><b>③ 分組</b>：從整張照片切出、照儀器命名、或從資料庫來的照片已經自動分好，這一步只要看「處理 × 日期」的株數表，沒問題可以直接跳過。其他照片用資料夾名稱、檔名或手動指定條件；先預覽再套用。預覽和下方都會顯示每個條件裡圈選的植株縮圖，點縮圖看大圖。</li>
           <li><b>④ 比較與匯出</b>：選對照組和指標，看每株一點的圖與 Dunnett 檢定。滑過點會顯示那株，點一下看大圖；表格下方列出每個條件的植株縮圖（依指標由小到大）。最後下載 Excel。</li>
           <li><b>④ 有好幾個日期時（v0.14）</b>：最上面先選要比什麼。<b>比處理</b> = 選一天，比那天的各個處理（就是上面那一項；換日期時對照組會自動換成同一個處理）。<b>比時間</b> = 每個處理一條生長曲線（每天的平均），下面是每一株的變化量。<b>比植株</b> = 選一個處理，一株一條線，點一株看它每一天的樣子。</li>
@@ -78,8 +81,9 @@ export default function Guide({ meta, anchor, back }) {
           <p><span className="k">代表什麼</span>{d.meaning}</p>
           <p><span className="k">怎麼量</span>{d.how}</p>
           <p className="formula">{d.formula}</p>
-          <p><span className="k">注意</span>{d.caveat}</p></div> })}</div>
-        <p className="small">有設定比例尺時另有 <code>_cm</code>（長度 ÷ px/cm）與 <code>_cm2</code>（面積 ÷ (px/cm)²）欄位。</p>
+          <p><span className="k">注意</span>{d.caveat}</p>
+          {(meta?.plant_types?.types ?? []).filter(t => meta.plant_types.notes?.[t.key]?.[k]).map(t => <p key={t.key} className="small typenote"><span className="typetag">{t.zh}</span> {meta.plant_types.notes[t.key][k].meaning}{meta.plant_types.notes[t.key][k].caveat ? <> <b>注意：</b>{meta.plant_types.notes[t.key][k].caveat}</> : null}</p>)}</div> })}</div>
+        <p className="small">上面的「代表什麼」是照萵苣（蓮座型）寫的；有 <span className="typetag">香蕉</span> 標記的那一段是香蕉的解讀，見第 14 節。有設定比例尺時另有 <code>_cm</code>（長度 ÷ px/cm）與 <code>_cm2</code>（面積 ÷ (px/cm)²）欄位。</p>
       </section>
 
       <section className="card" id="g-stats">
@@ -224,6 +228,143 @@ export default function Guide({ meta, anchor, back }) {
           <li><b>切訓練／測試資料要以植株為單位，最好以批次為單位</b>：同一株不同天的列非常像，隨機以列切會讓測試分數虛高。</li>
           <li><b>每個處理只有一層架</b>：模型可能學到的是「哪一層架」而不是「長得好不好」。要換一批沒看過的資料驗證才算數；目前只有兩批。</li>
           <li><b>不能直接回答「該怎麼調整」</b>：模型只能說「看起來像後來不好的那一類」。該往哪個方向調，要靠光條件的實驗結果，而不是這個分類本身。</li>
+        </ul>
+      </section>
+
+      <section className="card" id="g-types">
+        <h2>14 · 植物類型（香蕉）與沒有彩色照片的拍攝（v0.16）</h2>
+        <p><b>模式在建立實驗的時候選</b>：「分析」頁最上面按「＋ 建立新實驗」，先選模式（蓮座型／香蕉），再取名字。實驗列上會一直顯示這個實驗的模式；要改的話在 ① 照片來源 → 整張照片 → a。v0.16 以前建立的實驗都是蓮座型。</p>
+        <p>同一台儀器、同一塊黑布拍的照片，<b>找出植株像素</b>（去背）的方法每一種植物都一樣。不一樣的是<b>哪些葉片算同一株</b>，還有<b>每個數值該怎麼解讀</b>。所以每個實驗要選一個「植物類型」：在 <b>① 照片來源 → 整張照片 → a 上傳</b> 的最上面。v0.16 有兩種，萵苣的實驗不用動，結果和以前一樣。</p>
+        <div className="ptgrid guidept">{(meta?.plant_types?.types ?? []).map(t => <div key={t.key} className="ptcard static">
+          <TypeIcon kind={t.key} size={118} />
+          <span className="pttext"><b>{t.zh}</b> <span className="muted small">{t.en}</span>
+            <span className="small">{t.short}</span><span className="small muted">適用：{t.works_for}</span><span className="small muted">測過：{t.tested}</span></span></div>)}</div>
+        <h3>為什麼香蕉不能用萵苣的分株方法</h3>
+        <GroupingFigure />
+        <ol className="howto">
+          <li><b>先分團</b>：植株像素之間的空隙小於 <code>merge_px</code>（40 px）就算同一團。香蕉的葉柄很細、有時被上面的葉子擋住，這一步把斷開的葉片接回來。</li>
+          <li><b>一團 = 一株</b>（每張株數填 0 時）。面積不到最大那團 5% 的碎片不算一株。</li>
+          <li><b>找葉尖</b>：沿著植株像素走，離已經找到的葉尖最遠的地方就是下一個葉尖；剩下的最遠距離不到「最遠兩個葉尖之間距離」的 40% 就停（最多 8 個）。</li>
+          <li><b>中心點</b> = 沿著葉片走到每個葉尖的路程加起來最短的那個像素。三片以上的葉子時，這個點就在葉柄匯合的地方（假莖）：往任何一片葉子裡移動，到那一片的路變短，到其他每一片的路都變長。只有兩個葉尖時取中點。</li>
+          <li><b>分葉片</b>：和萵苣一樣，每個植株像素歸給「沿著植株走過去最近」的中心點。</li>
+        </ol>
+        <ul className="dots">
+          <li><b>植株彼此相接</b>：會被當成一株。在 b 的「植物排列與編號」填每張株數，電腦會把最大的一團照位置分開、各找一個中心點。這時請看每個紅點有沒有落在假莖上，沒有就拖過去。<b>目前只在 4 張這樣的照片上試過，都分對了；照片少，請每張都看一眼。</b></li>
+          <li><b>中心點放歪了</b>：打開那張照片，用「中心點」工具把紅點拖到假莖上，葉片會重新分。</li>
+          <li><b>測試</b>（2026-12-12）：儀器上 8 個香蕉資料夾的 76 張整株照片（每張 1–3 株，共 132 株）。不填株數：72 張株數正確（同一批照片用萵苣的方法只有 20 張對）；另外 4 張是兩株的葉片碰在一起，被算成一株。這 4 張填上株數後都分對了。76 張裡 75 張沒有儀器的彩色照片，是用波段合成的。中心點大多落在假莖旁邊，有幾張偏到某一片葉子的基部；植株不相接時不影響分株。</li>
+          <li><b>去背</b>：和萵苣同一條規則（LAB a ≤ 120、L ≥ 20）。香蕉幼葉上的暗紅色斑塊在這個門檻下還是算進葉片。<b>整片黃掉或褐化的組織目前不算進植株</b>（之後的版本會加「黃化、褐化也算植株」和綠色比例）。</li>
+          <li><b>圓葉菸草、瓜類</b>還沒有做：等有整株照片再加。</li>
+        </ul>
+        <h3>同一個數值，在香蕉代表的事不一樣</h3>
+        <SolidityTypeFigure />
+        <p>實驗選了香蕉之後，④ 比較頁選指標時顯示的「代表什麼／注意」、Excel 的 <code>how_measured</code> 分頁，都會換成香蕉的解讀。公式和量法完全一樣，數字本身不變。第 5 節每張卡片下面有 <span className="typetag">香蕉</span> 標記的就是這些。</p>
+        <h3>沒有彩色照片的拍攝：用波段合成</h3>
+        <ComposeFigure />
+        <ul className="dots">
+          <li>儀器不一定每次都存彩色照片（<code>…__Color.png</code>）。以前這種拍攝不能用；現在只要有 <code>L630</code>、<code>L540</code>、<code>L450</code> 三張波段照片，app 就會合成一張彩色照片，再照一般流程找植株、切株。</li>
+          <li>合成的照片在總覽標 <span className="compmark">合成</span>，切出的植株在 Excel 和資料包的 <code>colour_from</code> 欄是 <code>bands</code>。</li>
+          <li>「一起上傳波段照片」沒有勾時，沒有彩色照片的拍攝還是會帶這三個波段（不然沒有東西可以看），所以這些植株會有 3 個波段的反射率、但算不出需要其他波段的指數。要完整的光譜就把勾打開。</li>
+          <li>之後儀器的彩色照片補上傳了：還沒切株的合成照片會被儀器的照片取代。</li>
+        </ul>
+      </section>
+
+      <section className="card" id="g-markers">
+        <h2>15 · 指數圖的顏色與標記（v0.16）</h2>
+        <p>有波段照片的植株，打開大圖（② 檢查圈選或 ④ 比較裡點一株）會多一個 <b>指數圖・標記</b> 分頁：把一個光譜指數或一個波段的反射率<b>畫在葉片上</b>，並且可以在上面<b>放標記</b>，讀出一小塊葉面或一整片葉子的數值。沒有波段照片的植株也可以放標記，只是只有面積。</p>
+        <h3>顏色怎麼看</h3>
+        <ScaleFigure />
+        <table className="mini" style={{ maxWidth: 640 }}><thead><tr><th style={{ textAlign: 'left' }}>配色</th><th style={{ textAlign: 'left' }}>色帶（左 = 低，右 = 高）</th><th style={{ textAlign: 'left' }}>預設用在</th></tr></thead>
+          <tbody>{Object.entries(meta?.display?.cmaps ?? {}).map(([k, c]) => <tr key={k}><td style={{ textAlign: 'left' }}>{c.zh}</td>
+            <td><div style={{ width: 260, height: 12, borderRadius: 3, background: `linear-gradient(90deg, ${c.stops.join(', ')})` }} /></td>
+            <td style={{ textAlign: 'left' }}>{k === 'rainbow' ? 'NDVI 等所有指數、各波段反射率' : k === 'water' ? 'WI 水分指數（乾 = 黃褐，含水多 = 藍）' : '可以自己改選'}</td></tr>)}</tbody></table>
+        <ul className="dots">
+          <li><b>彩虹</b>：數值高 = 紅，低 = 藍，中間是綠和黃。這是 matplotlib 的 turbo 色帶（去掉兩端太暗的部分）。<b>注意</b>：「高」不一定是「好」——花青素指數 ARI 高（紅）代表花青素多，常常是逆境。</li>
+          <li><b>水分指數 WI</b> 預設用黃褐→藍，和一般水分圖的習慣一樣。其他指數如果想換配色，在圖下面的「配色」選。</li>
+          <li><b>固定範圍</b>（預設）：每個指數有一個預設的最小值和最大值（下表），這個實驗的每一株都用它。超出範圍的像素畫成最兩端的顏色。</li>
+          <li><b>這一株自動</b>：用這一株自己第 2–98 百分位的數值當範圍（v0.15 的畫法）。對比最強，但不能和別株比顏色。</li>
+          <li><b>照這個實驗的植株訂</b>：預設範圍是照萵苣和香蕉的照片訂的，別的作物或逆境處理可能整片偏一端。按這個鈕，會用這個實驗的植株（最多 60 株）重新訂一個範圍，存在這個實驗裡。也可以自己填最小、最大值。</li>
+          <li>顏色只影響<b>圖</b>，不影響任何數值：表格、Excel、標記算出來的數字都一樣。</li>
+        </ul>
+        <details><summary>每個指數預設的範圍</summary>
+          <table className="mini" style={{ maxWidth: 520 }}><thead><tr><th style={{ textAlign: 'left' }}>數值</th><th>最小（藍）</th><th>最大（紅）</th></tr></thead>
+            <tbody>{Object.entries(meta?.display?.ranges ?? {}).map(([k, r]) => <tr key={k}><td style={{ textAlign: 'left' }}>{meta?.spectral?.docs?.[k]?.zh || k.toUpperCase()}</td><td>{r.lo}</td><td>{r.hi}</td></tr>)}
+              {(meta?.display?.band_ranges ?? []).map(r => <tr key={r.nm}><td style={{ textAlign: 'left' }}>{r.nm} nm 反射率</td><td>{r.lo}%</td><td>{r.hi}%</td></tr>)}</tbody></table>
+          <p className="small muted">這些範圍是看了 70 株萵苣和 3 株香蕉的像素分布訂的（大約涵蓋第 2 到第 98 百分位，取整數）。自己加的指數沒有預設範圍，一開始是「這一株自動」。</p></details>
+        <h3>標記：點、圓、方框、外框</h3>
+        <MarkerShapesFigure />
+        <ol>
+          <li>選工具：<b>點</b>（點一下）、<b>圓</b>（從圓心往外拖）、<b>方框</b>（從一角拖到對角）、<b>外框</b>（沿著葉緣按住拖一圈，放開就完成；或一個角一個角點，點回第一個角或按 Enter 完成）。</li>
+          <li>名稱可以先填（例如「葉中央」「病斑」「第 3 葉」）；留白會自動叫 圓1、圓2…，之後在右邊表格直接改。</li>
+          <li>外框勾「這是一片葉子」的話，表格會另外告訴你畫了幾片葉子、合計佔整株多少。<b>葉片數是你畫了幾片，不是電腦數的。</b></li>
+          <li><b>移動</b>：按住標記的<b>編號</b>拖曳（任何工具下都可以）；用「選取／移動」工具時，按住標記裡面任何地方都能拖。</li>
+          <li><b>改大小</b>：點一下標記把它選起來，它會出現白色小方塊——圓在右邊緣（拖它改半徑）、方框在右下角（拖它改寬高）、外框在每個角（拖它改形狀；角超過 60 個的手畫外框只能整個移動）。</li>
+          <li>按 Delete 或表格的 ✕ 刪除。</li>
+        </ol>
+        <h3>放大看細部</h3>
+        <ul className="dots">
+          <li><b>滑鼠滾輪</b>：以游標的位置為中心放大、縮小；或用圖右上角的 ＋／－（鍵盤 + / −），「全圖」（鍵盤 0）回到整株。最多放大 24 倍，放到很大時會看到一格一格的<b>原始像素</b>（不做平滑），一格就是儀器拍到的一個像素。</li>
+          <li><b>平移</b>：放大之後，用「選取／移動」工具按住空白處拖曳，或在任何工具下按住滑鼠中鍵拖曳。</li>
+          <li><b>旁邊並排 RGB 彩色照片</b>（預設打開，圖上方可以關）：左邊是指數圖，右邊是同一株的彩色照片。兩張一起放大、一起移動，標記兩邊都看得到，在哪一張畫都可以——在彩色照片上看到病斑就直接圈，數值是同一個位置的指數。</li>
+          <li>放大時照樣可以畫標記、移動標記；標記的線和編號在畫面上維持一樣粗細。彩色照片（「看哪一個數值」選最下面那一項）也可以這樣放大。</li>
+        </ul>
+        <h3>整株和每個標記的全部數值</h3>
+        <ul className="dots">
+          <li>右邊的<b>「整株與每個標記的數值」</b>表有兩頁：<b>光譜指數</b>（NDVI、NDRE、花青素 ARI、類胡蘿蔔素 CRI、水分 WI…，儀器的 16 個波段可以算 25 個）和<b>各波段反射率</b>（16 個波段的反射光譜）。每一列是一個數值，欄是整株（平均和 SD）和每個標記。</li>
+          <li>指數是用這一株每個波段的反射率、照 <b>PlantCV</b> 的公式算的（第 12 節有每個指數的公式、用到哪些波段、怎麼解讀）。</li>
+          <li><b>點表裡的一列</b>，左邊的圖就換成那個指數（或波段）的彩虹圖，標記表也跟著換；也可以用圖上面的「看哪一個數值」選。</li>
+          <li><b>沒有指數？</b> 指數需要那幾個波段的照片。只匯入彩色照片、或只有合成彩色用的 3 個波段（630、540、450 nm）時算不出來，表格會寫出原因。把同一批拍攝的 16 個波段照片補進來（① 照片來源 → 整張照片，勾「一起上傳波段照片」，或從儀器再匯入一次同一個資料夾），已經切好的植株不用重切，波段和指數會自動補上。</li>
+        </ul>
+        <p>每個標記的數值：</p>
+        <table className="mini"><tbody>
+          <tr><td style={{ textAlign: 'left' }}><b>面積</b></td><td style={{ textAlign: 'left' }}>形狀裡面屬於這一株的像素數。實驗有比例尺的話同時給 cm²（像素 ÷ 每公分像素數²）。</td></tr>
+          <tr><td style={{ textAlign: 'left' }}><b>幾 % 在植株上</b></td><td style={{ textAlign: 'left' }}>面積 ÷ 形狀本身的大小。不到 100% 表示圈到了黑布或鄰株，那些像素沒有算。</td></tr>
+          <tr><td style={{ textAlign: 'left' }}><b>各波段反射率</b></td><td style={{ textAlign: 'left' }}>那些像素的平均反射率（%）和標準差；右邊的小圖是每個標記的光譜曲線，虛線是整株。</td></tr>
+          <tr><td style={{ textAlign: 'left' }}><b>各指數</b></td><td style={{ textAlign: 'left' }}>每個像素先算指數再平均（和整株的算法一樣），以及像素之間的標準差。這一株過曝的波段不用、植株最外圈一個像素（和黑布混在一起）不用，都和整株一樣。</td></tr>
+        </tbody></table>
+        <h3>在另一株放一樣大的標記</h3>
+        <SameSizeFigure />
+        <ul className="dots">
+          <li>換到下一株，選 <b>沿用大小</b>，從清單選一個之前畫過的（名稱 · 大小 · 已經放在幾株上），在圖上點一下就放上同名、同樣大小的標記。外框也可以沿用（形狀照搬，不會旋轉或縮放）。</li>
+          <li>標記的大小是<b>像素</b>。同一個實驗、同一台儀器、同樣的拍攝距離，同樣的像素數就是同樣的實際面積。不同高度的植株離鏡頭遠近不同，同樣的像素代表的實際面積會差一點（高的植株看起來比較大）——用株高校正面積是下一個階段要做的。</li>
+          <li><b>④ 比較 → 看標記</b>：同一個名稱的標記排在一起，每個條件列出標記數、平均、SD；同一個名稱如果有不同大小會提醒。每一個標記的數值都在 Excel 的 <code>markers</code> 分頁和資料包的 <code>markers.csv</code>。</li>
+          <li>這裡<b>不做統計檢定</b>：標記放在哪裡是人決定的，同一株上的幾個標記也不是獨立的重複。要比較處理，請每株放同名的標記，以「株」為單位做檢定。</li>
+          <li>重新圈選（改了哪些區塊算這一株）或改了指數公式之後，標記的數值會自動重算；標記的位置不會動。</li>
+        </ul>
+        <p className="small muted">類似的功能：PlantCV 的 <code>roi.circle</code>／<code>roi.rectangle</code>／<code>roi.custom</code> 是同一個概念（在影像上訂一塊區域再量）；這裡為了能在瀏覽器裡直接畫，用 OpenCV 畫出同樣的區域，指數的公式仍然是 PlantCV 的。</p>
+      </section>
+      <section className="card" id="g-stress">
+        <h2>16 · 逆境試驗：黃化、褐化也算植株（v0.16）</h2>
+        <p>app 原本只把<b>綠色</b>的像素當成植株。做病害、藥害、缺水這類試驗時，葉片會變黃、變褐、乾枯：這些正是要量的部分，卻被當成背景漏掉，面積少算，整株的指數平均也只反映還健康的部分。每個實驗有一個選項「<b>什麼算植株</b>」，選<b>逆境</b>就把它們算回來。萵苣、香蕉都可以用。</p>
+        <StressFigure />
+        <h3>在哪裡選</h3>
+        <ul className="dots">
+          <li><b>建立實驗時</b>：選完模式（植物），第 2 步選「一般（只算綠色）」或「逆境（黃化、褐化也算）」。實驗列的模式旁邊會顯示「＋逆境」。</li>
+          <li><b>已經有的實驗</b>：① 照片來源 → 整張照片 → a 上傳，植物類型下面那一塊。切換時電腦會把每一張整張照片的植株範圍重新找一次（中心點、株號、手動圈選不動）；植株範圍有變的照片會標成「改過，要重切」，按「一鍵切出其餘」換成新的。<b>重切會換掉那些植株原本的單株影像</b>，它們上面的確認和標記要重做，所以最好在開始檢查之前就決定。</li>
+          <li>沒有選過的實驗（包括 v0.16 以前建立的）是「一般」，結果和以前完全一樣。</li>
+        </ul>
+        <h3>哪些像素會被算進來</h3>
+        <p>綠色的判定不變。另外加上的「黃褐」像素要同時符合：</p>
+        <table className="mini" style={{ maxWidth: 760 }}><tbody>
+          <tr><td style={{ textAlign: 'left' }}><b>顏色偏黃、不偏紅</b></td><td style={{ textAlign: 'left' }}>LAB b ≥ 138 而且 a ≤ 150：黃到偏橘、褐色、灰褐色的組織。牆面、盆緣、珍珠石是灰白色（b 約 128–131），不會進來。</td></tr>
+          <tr><td style={{ textAlign: 'left' }}><b>不暗</b></td><td style={{ textAlign: 'left' }}>LAB L ≥ 70。盆土是褐色但很暗（L 約 15–25），黑布更暗，都不會進來。</td></tr>
+          <tr><td style={{ textAlign: 'left' }}><b>連在植株上</b></td><td style={{ textAlign: 'left' }}>是實心的一塊（至少 60 個像素），而且沿著黃褐色的像素可以連到綠色的植株，中間的空隙不超過 16 個像素（乾掉的葉柄只有幾個像素寬）。</td></tr>
+          <tr><td style={{ textAlign: 'left' }}><b>或是葉片裡的斑點</b></td><td style={{ textAlign: 'left' }}>被植株包住的黃褐色斑點，不論大小都算。</td></tr>
+        </tbody></table>
+        <p className="small muted">測過：{meta?.plant_types?.stress?.tested}</p>
+        <h3>數值會怎麼變</h3>
+        <ul className="dots">
+          <li><b>量的是整個冠層</b>：黃褐色的部分算進來以後，就和綠色的部分是同一株。面積、凸包、緊密度、周長這些形狀數值，色相、L*a*b* 這些顏色數值，還有光譜指數（有波段照片時），都是「綠色＋黃褐」整株一起算。</li>
+          <li><b>不另外給黃化面積、黃化比例</b>，外框圖和單株影像也不把黃褐的部分另外標出來：黃化和健康組織的交界在整株的尺度切不準。這些數值留到葉片一片一片分析的時候再量。</li>
+          <li>同一張照片開和不開這個選項，數值會不一樣。<b>同一個實驗裡的對照組和處理組用的是同一個選項</b>，可以直接比；開和不開的兩個實驗不要混著比。</li>
+          <li>想看某一塊黃化或病斑的指數：在大圖的「指數圖・標記」分頁，對著並排的彩色照片把那一塊圈起來（說明第 15 節）。</li>
+        </ul>
+        <h3>還做不到的</h3>
+        <ul className="dots">
+          <li><b>掉在盆土或黑布上、沒有連到植株的枯葉不算</b>，目前也不能用手動的方式加進來（手動圈選只能分配已經判成植株的像素）。</li>
+          <li><b>紅紫色（花青素累積）和漂白成白色的組織不算</b>：顏色和盆緣、牆面太接近，還沒有可靠的分法。</li>
+          <li><b>軟體分不出病徵、藥害和自然老化</b>：下位葉自然枯黃也會算進來。健康的對照組通常也有一點點（面積的 0–1 %），請用對照組當基準。</li>
+          <li><b>淡黃、黃綠色的葉子本來就算植株</b>（LAB a 還在綠色那一邊），開不開這個選項都一樣。輕微黃化請看藍黃軸 b*、色相，或光譜的葉綠素類指數。</li>
+          <li>盆土表面如果鋪了黃褐色、偏亮的介質（例如蛭石），緊貼植株的部分可能被算進來：看外框圖確認，必要時用「不是植株」的中心點（株號 0）排除。</li>
         </ul>
       </section>
     </div>

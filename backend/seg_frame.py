@@ -4,7 +4,9 @@ The instrument's own per-plant images are cut along fixed grid cells, so a leaf 
 cut off. Here every plant keeps all the leaves that are connected to it, wherever they lie in the photo.
 
   1. plant pixels   LAB a <= threshold (green) and LAB L >= min_l (drops sensor noise in the dark corners);
-                    connected pieces smaller than speck_px are dropped. The default threshold is 120, not the 115 of
+                    connected pieces smaller than speck_px are dropped. With stress=True (the experiment's stress
+                    option, v0.16) yellow / brown tissue that hangs on a plant is added (yellow_brown below); without
+                    it nothing changes. The default threshold is 120, not the 115 of
                     the tray mode: on the instrument's frames (black cloth, grey-white chamber, no soil-coloured
                     background outside the pots) 115 leaves out pale midribs, petioles and dim seedlings
                     (6 seedlings of 2026-06-02: 5-46 % fewer pixels than at 124; 6 plants of 06-14: 7-11 % fewer),
@@ -33,11 +35,21 @@ import numpy as np
 
 DEFAULTS = dict(threshold=120, min_l=20, speck_px=60, n_plants=0, merge_px=40, sig_frac=0.05,
                 work_scale=0.5, edge_k=3.0, gap_px=60, snap_px=60, margin=30, edge_run=10, contact_px=20,
-                peak_sigma=0.6, peak_floor=2.0, peak_dist=2.0, peak_rel=0.3)
+                peak_sigma=0.6, peak_floor=2.0, peak_dist=2.0, peak_rel=0.3,
+                # v0.16: how the leaves of one plant are grouped. "disc" = a plant is one dense disc of leaves (lettuce);
+                # "stem" = a plant is a few large leaves that meet at one point (banana). Set by the experiment's plant type.
+                grouping="disc", tip_frac=0.4, max_tips=8, gap_cost=4.0,
+                # v0.16: stress experiments. False = only green pixels are plant (as before); True = yellow / brown tissue
+                # that hangs on a plant counts too (yellow_brown). Set by the experiment (exp["stress"]).
+                stress=False, yb_l=70, yb_b=138, yb_a=150, yb_min_px=60, yb_reach=16)
+GROUPINGS = ("disc", "stem")
 
 FORMULAS_FRAME = {
     "threshold": "植株像素 = LAB a ≤ 閾值（綠色，預設 120）而且 LAB L ≥ min_l（去掉暗角的感光雜訊）。黑布背景的整張影像用 120：115 會漏掉偏白的葉脈、葉柄和很暗的小苗 / plant pixels: green and not almost black",
     "speck_px": "小於這個像素數的碎點丟掉 / pieces smaller than this are dropped",
+    "stress": "逆境選項（整個實驗設定）：除了綠色，再把「黃褐色」像素算進植株：LAB b ≥ yb_b（偏黃，預設 138）、a ≤ yb_a（不偏紅，150）、L ≥ yb_l（不暗，70；盆土和盆緣比較暗），"
+              "而且是實心的一塊（經 3×3 開運算後 ≥ yb_min_px 像素，去掉每片葉子邊緣一個像素的混色），沿著黃褐像素可以連到綠色植株（空隙 ≤ yb_reach 像素）；"
+              "被植株包住的黃褐斑點不論大小都算 / stress option: yellow-brown tissue attached to a plant counts as plant",
     "n_plants": "這張照片有幾株；只用在自動找中心點。0 = 自動：先分團，再看每一團的冠層有幾個「密集的中心」（見 seeds_auto）。"
                 "葉片大面積重疊、或一株特別小時仍可能數錯，數錯就自己填株數 / plants in the photo, only used to propose the seeds; 0 = counted automatically",
     "seeds_auto": "自動中心點：間距 < merge_px 的碎片先併成一團；面積 ≥ 最大團 × sig_frac 的團至少算一株。"
@@ -45,6 +57,9 @@ FORMULAS_FRAME = {
                   "密度的局部高點（彼此相距 ≥ peak_dist × σ、高度 ≥ 最高點 × peak_rel）各算一株，所以葉片相接的幾株也分得開；"
                   "一團裡有幾個高點就用 k-means 分成幾群。有填株數時：團數不夠就把最大的團用 k-means 分開。"
                   "中心點放在該群重心附近最厚的地方 / one seed per blob; a blob holds as many plants as its smoothed canopy has peaks",
+    "seeds_stem": "香蕉這類「幾片大葉在假莖匯合」的植株：間距 < merge_px 的碎片先併成一團，一團算一株（有填株數時取最大的幾團；團數不夠時把最大的團用 k-means 分開）。"
+                  "中心點 = 葉片匯合的地方：先找葉尖（沿著植株像素走，離已找到的葉尖最遠的點；距離 < tip_frac × 最遠兩個葉尖的距離就停，最多 max_tips 個），"
+                  "再取「沿著植株像素走到所有葉尖的路程總和最短」的那個像素。只有兩個葉尖時取兩者路程的中點 / one plant per group of leaves; the seed sits where the paths to the leaf tips meet",
     "assign": "每個植株像素歸給「沿著植株像素走過去成本最低」的中心點；每走一個像素的成本 = 1 + edge_k × 邊緣強度（0–1），"
               "所以穿過兩片重疊葉片之間暗線的路徑比較貴 / cheapest path through plant pixels, edges cost more",
     "gap_px": "中心點走不到的碎片：離最近的植株 ≤ 這麼多像素就併入那一株，否則不歸給任何一株（灰色，不切出）/ loose pieces join the nearest plant within this gap",
@@ -58,13 +73,73 @@ FORMULAS_FRAME = {
 IGNORE = 255          # label of pixels claimed by an "ignore" seed (plant number 0)
 
 
-def plant_pixels(bgr, p):
-    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
-    mask = (lab[..., 1] <= int(p["threshold"])) & (lab[..., 0] >= int(p["min_l"]))
+def _green(lab, p):
+    return (lab[..., 1] <= int(p["threshold"])) & (lab[..., 0] >= int(p["min_l"]))
+
+
+def _no_specks(mask, min_px):
     n, cl, st, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), 8)
     keep = np.zeros(n, bool)
-    keep[1:] = st[1:, 4] >= int(p["speck_px"])
+    keep[1:] = st[1:, 4] >= int(min_px)
     return keep[cl]
+
+
+def _holes(mask):
+    """Pixels outside the mask that the mask encloses (not connected to the border of the picture)."""
+    n, cl = cv2.connectedComponents((~mask).astype(np.uint8), 4)
+    edge = np.unique(np.concatenate([cl[0], cl[-1], cl[:, 0], cl[:, -1]]))
+    inner = np.ones(n, bool)
+    inner[edge] = False
+    inner[0] = False
+    return inner[cl]
+
+
+def yellow_brown(lab, green, plant, p):
+    """v0.16 stress option: the yellow / tan / brown pixels that belong to a plant (dead or dying leaf tissue).
+
+    A pixel is a candidate when it is not green by the rule above, is yellowish (LAB b >= yb_b), not reddish
+    (a <= yb_a) and not dark (L >= yb_l: pot soil and the pot's rim are darker, the cloth is black, the chamber wall
+    and perlite are grey, b ~ 128-131). Candidates count when
+      - they are a solid piece (survive a 3x3 opening, which removes the one-pixel mixed rim every leaf has against
+        the cloth, and the piece has >= yb_min_px pixels) and the piece hangs on the green plant: reachable from green
+        pixels through candidate pixels, bridging gaps of up to yb_reach px (a dried petiole is a few pixels wide);
+      - or they lie in a hole of the plant (a spot inside a leaf), whatever their size.
+    Returns the pixels to add to `plant` (the green pixels after the speck filter)."""
+    L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
+    cand = ~green & (L >= int(p["yb_l"])) & (b >= int(p["yb_b"])) & (a <= int(p["yb_a"]))
+    if not cand.any() or not plant.any():
+        return np.zeros_like(cand)
+    solid = _no_specks(cv2.morphologyEx(cand.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) > 0, p["yb_min_px"])
+    k = int(p["yb_reach"]) + 1                # growing both sides by half of it closes a gap of yb_reach px
+    link = cv2.dilate((plant | cand).astype(np.uint8), np.ones((k, k), np.uint8))
+    n, cl = cv2.connectedComponents(link, 8)
+    on = np.zeros(n, bool)
+    on[np.unique(cl[plant])] = True
+    on[0] = False
+    add = solid & on[cl]
+    add |= cand & (cv2.dilate(add.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0)      # the rim the opening took off those pieces
+    add |= cand & _holes(plant | add)
+    return add
+
+
+def plant_pixels(bgr, p):
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+    green = _green(lab, p)
+    mask = _no_specks(green, p["speck_px"])
+    if p.get("stress"):
+        mask |= yellow_brown(lab, green, mask, p)
+    return mask
+
+
+def tissue_split(bgr, mask, p=None):
+    """(green, yellow_brown) parts of a plant's pixels: green = passes the green rule (LAB a <= threshold, L >= min_l),
+    yellow_brown = the rest. Works on a whole photo and on a cut-out (same pixels, so the same answer).
+    Not used for the canopy values: the PI (2026-12-15) wants the canopy measured as one piece, because the line between
+    yellowing and healthy tissue is not sharp enough at whole-plant scale. Kept for the per-leaf analysis."""
+    p = dict(DEFAULTS, **(p or {}))
+    m = mask > 0
+    green = _green(cv2.cvtColor(np.ascontiguousarray(bgr[..., :3]), cv2.COLOR_BGR2LAB), p) & m
+    return green, m & ~green
 
 
 def _thickest_near(dt, ys, xs, cy, cx):
@@ -98,8 +173,120 @@ def _peaks_per_blob(small, joined_labels, dt, blobs, p, s):
     return [inside.count(b) for b in blobs]
 
 
+def _geo(cost, starts):
+    """Cheapest-path distance through the cells of `cost` (>= 0) from the start cells; unreachable = inf."""
+    from skimage.graph import MCP_Geometric
+    return MCP_Geometric(cost, fully_connected=True).find_costs(starts)[0]
+
+
+def hub_of(plant, region, p):
+    """Where the leaves of one plant meet, on a small mask. plant = the plant's pixels; region = those pixels plus
+    the gaps that the merge bridged (walking through a gap costs gap_cost per step instead of 1).
+        leaf tips   the pixel farthest (along the plant) from the thickest spot, then the pixel farthest from it,
+                    then again and again the pixel farthest from all tips found so far, while it is at least
+                    tip_frac x the distance between the first two (at most max_tips).
+        hub         the plant pixel with the smallest sum of path lengths to the tips. With three or more leaves
+                    that is where they join: moving into one leaf shortens one path and lengthens all the others.
+                    With two tips: the middle of the path between them.
+    Returns ((x, y), [(x, y) of the tips]). Banana photos, 12 frames with 1-3 plants: the hub fell on or beside the
+    pseudostem in every plant (looked at by eye, 2026-12-12)."""
+    cost = np.where(plant, 1.0, np.where(region, float(p["gap_cost"]), -1.0))
+    ys, xs = np.nonzero(plant)
+    dt = cv2.distanceTransform(plant.astype(np.uint8), cv2.DIST_L2, 3)
+    k = int(np.argmax(dt[ys, xs]))
+
+    def far(d):
+        v = np.where(plant & np.isfinite(d), d, -1.0)
+        j = int(np.argmax(v))
+        return (j // v.shape[1], j % v.shape[1]), float(v.flat[j])
+
+    t1, _ = far(_geo(cost, [(int(ys[k]), int(xs[k]))]))
+    dist = [_geo(cost, [t1])]
+    t2, diam = far(dist[0])
+    tips = [t1]
+    if diam > 0:
+        tips.append(t2)
+        dist.append(_geo(cost, [t2]))
+        while len(tips) < int(p["max_tips"]):
+            t, v = far(np.minimum.reduce(dist))
+            if v < float(p["tip_frac"]) * diam:
+                break
+            tips.append(t)
+            dist.append(_geo(cost, [t]))
+    obj = np.sum(dist, axis=0) if len(dist) >= 3 else np.maximum.reduce(dist)
+    obj = np.where(plant & np.isfinite(obj), obj, np.inf)
+    j = int(np.argmin(obj))
+    return (j % obj.shape[1], j // obj.shape[1]), [(int(x), int(y)) for y, x in tips]
+
+
+def propose_seeds_stem(mask, n_plants, p, with_tips=False):
+    """Seeds for plants made of a few large leaves that meet at a stem (banana): one plant per group of leaves.
+    [(x, y)] in reading order; with_tips=True -> ([(x, y)], [[(x, y) leaf tips of that plant]])."""
+    h, w = mask.shape
+    s = 0.25
+    small = cv2.resize(mask.astype(np.uint8) * 255, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) > 0
+    k = max(1, int(round(float(p["merge_px"]) * s)))
+    joined = cv2.dilate(small.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    n, joined_labels, _, _ = cv2.connectedComponentsWithStats(joined, 8)
+    cl = np.where(small, joined_labels, 0)
+    areas = np.bincount(cl.ravel(), minlength=n)[1:]
+    if not len(areas) or areas.max() == 0:
+        return ([], []) if with_tips else []
+    order = np.argsort(-areas)
+    sig = [int(i) + 1 for i in order if areas[i] >= float(p["sig_frac"]) * areas.max()]
+    want = int(n_plants)
+    if want <= 0:
+        share = {b: 1 for b in sig}
+    elif len(sig) >= want:
+        share = {b: 1 for b in sig[:want]}
+    else:                                                # plants that touch: the largest groups hold several
+        share = {b: 1 for b in sig}
+        for _ in range(want - len(sig)):
+            b = max(share, key=lambda q: areas[q - 1] / (share[q] + 1))
+            share[b] += 1
+    seeds, tips = [], []
+    for b, kk in share.items():
+        part, region = cl == b, joined_labels == b
+        if kk == 1:
+            groups = [part]
+        else:                                            # split by position first, then find each part's own hub
+            from sklearn.cluster import KMeans
+            ys, xs = np.nonzero(part)
+            pts = np.column_stack([xs, ys]).astype(np.float32)
+            sub = pts[np.random.default_rng(0).choice(len(pts), min(len(pts), 20000), replace=False)]
+            lab = KMeans(kk, n_init=8, random_state=0).fit(sub).predict(pts)
+            groups = []
+            for j in range(kk):
+                g = np.zeros_like(part)
+                g[ys[lab == j], xs[lab == j]] = True
+                groups.append(g)
+        cost = np.where(part, 1.0, np.where(region, float(p["gap_cost"]), -1.0))
+        for turn in range(3 if kk > 1 else 1):           # touching plants: hubs -> every pixel to the hub nearest along the plant -> hubs again
+            found = []
+            for g in groups:
+                if not g.any():
+                    continue
+                n_g, cg, st, _ = cv2.connectedComponentsWithStats((g | (region & ~part)).astype(np.uint8), 8)     # the hub is looked for in the largest connected piece
+                big = 1 + int(np.argmax([int((g & (cg == i)).sum()) for i in range(1, n_g)]))
+                found.append(hub_of(g & (cg == big), cg == big, p))
+            if kk == 1 or turn == 2 or len(found) < 2:
+                break
+            dist = np.stack([_geo(cost, [(y, x)]) for (x, y), _ in found])
+            near = np.argmin(dist, axis=0)
+            groups = [part & (near == j) & np.isfinite(dist[j]) for j in range(len(found))]
+        up = lambda q: (min(max(int(round((q[0] + 0.5) / s)), 0), w - 1), min(max(int(round((q[1] + 0.5) / s)), 0), h - 1))
+        for (x, y), tp in found:
+            seeds.append(up((x, y)))
+            tips.append([up(t) for t in tp])
+    order = reading_order(seeds)
+    seeds, tips = [seeds[i] for i in order], [tips[i] for i in order]
+    return (seeds, tips) if with_tips else seeds
+
+
 def propose_seeds(mask, n_plants, p):
     """[(x, y)] in reading order; fewer than n_plants when the photo has fewer plants."""
+    if p.get("grouping") == "stem":
+        return propose_seeds_stem(mask, n_plants, p)
     h, w = mask.shape
     s = 0.25                                             # seeds need no precision: work on a quarter-size mask
     small = cv2.resize(mask.astype(np.uint8) * 255, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) > 0     # any plant pixel in the cell

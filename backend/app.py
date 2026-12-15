@@ -25,6 +25,9 @@ import folders
 import growth
 import harvest
 import lightrec
+import planttypes
+import display
+import markers
 import dataset
 import seg_frame
 import update
@@ -73,7 +76,7 @@ def meta():
                 params_docs=FORMULAS_SINGLE, tests=TESTS, note=PSEUDOREP_NOTE, defaults=DEFAULTS, version=APP_VERSION,
                 label_schemes=naming.SCHEME_LABELS, library=library.available(),
                 spectral=dict(docs=spectral.docs(), labels=spectral.labels(), indices=spectral.index_keys(), bands=spectral.KNOWN, functions=list(indices.FUNCS)),
-                instrument=instrument.available(),
+                instrument=instrument.available(), plant_types=planttypes.public(), display=display.public(),
                 frame_defaults=seg_frame.DEFAULTS, frame_formulas=seg_frame.FORMULAS_FRAME, frame_orders=seg_frame.ORDERS,
                 frame_palette=["#%02x%02x%02x" % (c[2], c[1], c[0]) for c in seg_frame.PALETTE])
 
@@ -95,6 +98,8 @@ async def tray_analyze(file: UploadFile = File(...), threshold: int = Form(115),
 class ExpIn(BaseModel):
     name: str
     notes: str = ""
+    plant_type: Optional[str] = None         # planttypes.TYPES; None = rosette (lettuce), as before v0.16
+    stress: bool = False                     # v0.16: yellow / brown tissue that hangs on a plant counts as plant
 
 
 class ExpPatch(BaseModel):
@@ -107,6 +112,8 @@ class ExpPatch(BaseModel):
     control_light: Optional[str] = None      # the control treatment (same on every date); "" clears it
     defaults: Optional[dict] = None
     label_scheme: Optional[str] = None
+    plant_type: Optional[str] = None         # planttypes.TYPES: how the plants of a photo are told apart
+    stress: Optional[bool] = None            # the stress option: on = yellow / brown tissue counts as plant
 
 
 class Click(BaseModel):
@@ -139,7 +146,9 @@ def exps():
 def exp_new(body: ExpIn):
     if not body.name.strip():
         raise HTTPException(400, "請輸入實驗名稱 / name required")
-    return store.new_exp(body.name.strip(), body.notes)
+    if body.plant_type and body.plant_type not in planttypes.TYPES:
+        raise HTTPException(400, "不認得的植物類型")
+    return store.new_exp(body.name.strip(), body.notes, body.plant_type, body.stress)
 
 
 def scale_status(e):
@@ -173,7 +182,7 @@ def exp_get(eid: str):
     conds = sorted({i["condition"] for i in imgs if i["condition"]})
     return dict(exp=e, images=imgs, conditions=conds, scale_status=scale_status(e), spectral_keys=_spectral_keys(recs),
                 spectral_stale=spectral.n_stale(recs), n_band_cutouts=sum(1 for r in recs if r.get("spectral")),
-                traits_old=sum(1 for r in recs if store.needs_upgrade(r)),
+                traits_old=sum(1 for r in recs if store.needs_upgrade(r)), n_markers=sum(len(r.get("markers") or []) for r in recs),
                 n_harvest=len(harvest.resolve(eid, recs=recs)[0]) if harvest.load(eid)["rows"] else 0)
 
 
@@ -192,7 +201,16 @@ def exp_patch(eid: str, body: ExpPatch):
         if v is not None and not (0 < v < 1e5):
             raise HTTPException(400, "比例尺要大於 0 / the scale must be positive")
         store.set_scale(eid, v, dict(source="manual", px_per_cm=v, applied_at=store.now()) if v else None)
-    return store.update_exp(eid, **body.model_dump(exclude={"px_per_cm", "px_per_mm", "calibration_id"}))
+    old = store.load_exp(eid)
+    before, stress_before = planttypes.key_of(old), bool(old.get("stress"))
+    if body.plant_type and body.plant_type not in planttypes.TYPES:
+        raise HTTPException(400, "不認得的植物類型")
+    e = store.update_exp(eid, **body.model_dump(exclude={"px_per_cm", "px_per_mm", "calibration_id"}))
+    if planttypes.key_of(e) != before:           # photos nobody has worked on yet are looked at again with the new type's rule
+        e = dict(e, frames_redone=frames.retype(eid))
+    if bool(e.get("stress")) != stress_before:   # the plant pixels of every photo are found again; seeds and numbers stay
+        e = dict(e, stress_redone=frames.restress(eid))
+    return e
 
 
 # ---------------- scale calibration (ruler photo -> px per cm) ----------------
@@ -536,6 +554,14 @@ async def frame_upload(eid: str, files: List[UploadFile] = File(...), paths: Lis
     return out
 
 
+@app.post("/api/exps/{eid}/frames/compose")
+def frames_compose(eid: str):
+    """After band photos were uploaded: a colour photo for every capture that came without one (from three bands)."""
+    _404(lambda: store.load_exp(eid))
+    r = frames.compose_missing(eid)
+    return dict(made=len(r["made"]), short=r["short"])
+
+
 @app.post("/api/exps/{eid}/frames/spectral")
 def frames_spectral(eid: str):
     """After band photos were uploaded: reflectance and indices for the plants that were already cut."""
@@ -643,15 +669,105 @@ def img_band_sheet(eid: str, iid: str):
 
 
 @app.get("/api/exps/{eid}/images/{iid}/map/{key}.jpg")
-def img_index_map(eid: str, iid: str, key: str, lo: Optional[float] = None, hi: Optional[float] = None):
-    """One band or index drawn over the plant in false colours (2nd-98th percentile of the plant unless lo / hi are given)."""
+def img_index_map(eid: str, iid: str, key: str, lo: Optional[float] = None, hi: Optional[float] = None, cmap: Optional[str] = None,
+                  mode: Optional[str] = None, bar: bool = True, native: bool = False):
+    """One band or index drawn over the plant in false colours. Colour scheme and range: the experiment's setting for
+    this value (display.resolved: by default a fixed range, the same for every plant), unless cmap / mode / lo / hi are
+    given. native=True: the picture alone at the cut-out's own size (markers are drawn over it), as PNG."""
+    e = _404(lambda: store.load_exp(eid))
     _404(lambda: store.load_img(eid, iid))
     crop = spectral.load_crop(eid, iid)
-    out = spectral.index_map(crop, key, lo, hi) if crop is not None else None
+    d = display.resolved(e, key)
+    if cmap in display.CMAPS:
+        d["cmap"] = cmap
+    if mode in ("fixed", "auto"):
+        d["mode"] = mode
+    if lo is not None and hi is not None:
+        d.update(mode="fixed", lo=lo, hi=hi)
+    fixed = d["mode"] == "fixed" and d["lo"] is not None and d["hi"] is not None
+    out = spectral.index_map(crop, key, d["lo"] if fixed else None, d["hi"] if fixed else None, side=None if native else 640,
+                             cmap=d["cmap"], bar=bar and not native) if crop is not None else None
     if out is None:
         raise HTTPException(404, "這一株沒有這個數值的圖")
-    ok, buf = cv2.imencode(".jpg", out[0], [cv2.IMWRITE_JPEG_QUALITY, 90])
-    return Response(buf.tobytes(), media_type="image/jpeg", headers={"X-Range": f"{out[1]:.6g},{out[2]:.6g}"})
+    ok, buf = cv2.imencode(".png" if native else ".jpg", out[0], [] if native else [cv2.IMWRITE_JPEG_QUALITY, 90])
+    return Response(buf.tobytes(), media_type="image/png" if native else "image/jpeg",
+                    headers={"X-Range": f"{out[1]:.6g},{out[2]:.6g}", "X-Mode": "fixed" if fixed else "auto", "X-Cmap": d["cmap"], "Cache-Control": "no-cache"})
+
+
+class DisplayIn(BaseModel):
+    key: str
+    cmap: Optional[str] = None
+    mode: Optional[str] = None               # fixed | auto
+    lo: Optional[float] = None
+    hi: Optional[float] = None
+    reset: bool = False                      # back to the default of this value
+    fit: bool = False                        # set the range from the plants of this experiment
+
+
+@app.get("/api/exps/{eid}/display")
+def display_get(eid: str):
+    """Colour scheme and range of every band and index this experiment has (default or the experiment's own)."""
+    e = _404(lambda: store.load_exp(eid))
+    return dict(display=display.all_for(e, _spectral_keys(store.list_imgs(eid))), **display.public())
+
+
+@app.post("/api/exps/{eid}/display")
+def display_set(eid: str, body: DisplayIn):
+    _404(lambda: store.load_exp(eid))
+    try:
+        if body.fit:
+            r = display.fit_range(eid, body.key)
+            if r is None:
+                raise ValueError("這個實驗沒有可以算這個數值的植株")
+            return dict(display.set_for(eid, body.key, cmap=body.cmap, mode="fixed", lo=r["lo"], hi=r["hi"]), fitted_plants=r["plants"])
+        return display.set_for(eid, body.key, body.cmap, body.mode, body.lo, body.hi, body.reset)
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+
+
+class MarkersIn(BaseModel):
+    markers: List[dict]
+
+
+def _markers_out(eid, iid, marks):
+    rec = store.load_img(eid, iid)
+    e = store.load_exp(eid)
+    sp = rec.get("spectral") or {}
+    return dict(markers=marks, size=markers.size_of(eid, rec), has_bands=bool(sp), px_per_cm=e.get("px_per_cm"),
+                plant_px=(rec.get("traits") or {}).get("area"),
+                plant=dict(values=sp.get("values") or {}, spread=sp.get("spread") or {}, n_px=sp.get("n_px"),
+                           dropped_bands=sp.get("dropped_bands") or [], not_computed=sp.get("not_computed") or {}))
+
+
+@app.get("/api/exps/{eid}/markers/{iid}")
+def img_markers(eid: str, iid: str):
+    try:
+        return _markers_out(eid, iid, _404(lambda: markers.get(eid, iid)))
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+
+
+@app.put("/api/exps/{eid}/markers/{iid}")
+def img_markers_put(eid: str, iid: str, body: MarkersIn):
+    try:
+        return _markers_out(eid, iid, _404(lambda: markers.put(eid, iid, body.markers)))
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+
+
+@app.get("/api/exps/{eid}/markers")
+def exp_markers(eid: str, key: str = ""):
+    """Every marker of the experiment (one row each), the sizes that can be placed again, and - for one value - the
+    mean per marker name and condition."""
+    e = _404(lambda: store.load_exp(eid))
+    rows = markers.table(eid, e.get("px_per_cm"))
+    keys = []
+    for r in rows:
+        keys += [k for k in r["values"] if k not in keys]
+    order = [r["key"] for r in indices.rows()]
+    keys = sorted((k for k in keys if k.startswith("refl_")), key=lambda k: int(k[5:])) + [k for k in order if k in keys]
+    return dict(rows=rows, templates=markers.templates(eid), keys=keys, px_per_cm=e.get("px_per_cm"),
+                summary=markers.summary(rows, key) if key else [])
 
 
 @app.get("/api/exps/{eid}/spectrum")

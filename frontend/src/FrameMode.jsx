@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, filesFromDrop, isImage, imgUrl, num } from './lib.js'
 import { StepIntro, Matrix } from './ui.jsx'
 import FolderPanel from './FolderPanel.jsx'
+import { PlantTypePanel, StressPanel } from './PlantType.jsx'
 
 // Frame source of an experiment (step ① of the analysis): raw photos with several plants ->
 // a upload -> b check the split frame by frame -> c cut out / download. The experiment is chosen in the app's top bar.
@@ -49,10 +50,17 @@ export default function FrameMode({ meta, openGuide, eid, onChanged, onDone }) {
     // an instrument folder holds, next to each colour photo, 16 band photos (<capture>__L630.png) and a few index pictures
     // (__LNDVI.png) and markers (__complete.png): the band photos go along for the reflectance, the rest is left out
     const base = x => x.path.split('/').pop()
-    const bands = withBands ? all.filter(x => /__L\d{3,4}\.png$/i.test(base(x))) : []
     let imgs = all.filter(x => !/__(L[\w-]+|complete)\.png$/i.test(base(x)))
     const colour = imgs.filter(x => /colou?r/i.test(base(x)))
     if (colour.length && colour.length < imgs.length) imgs = colour
+    // a capture without a colour photo (the instrument does not always save one): its colour photo is put together from
+    // three bands, so those three go up even when the band photos were not asked for
+    const dirOf = x => x.path.split('/').slice(0, -1).join('/')
+    const shot = new Set(imgs.map(x => dirOf(x) + '/' + base(x).split('__')[0]))
+    const allBands = all.filter(x => /__L\d{3,4}\.png$/i.test(base(x)))
+    const orphan = x => !shot.has(dirOf(x) + '/' + base(x).split('__')[0])
+    const bands = withBands ? allBands : allBands.filter(x => orphan(x) && /__L(630|540|450)\.png$/i.test(base(x)))
+    const nOrphan = new Set(allBands.filter(orphan).map(x => dirOf(x) + '/' + base(x).split('__')[0])).size
     if (!imgs.length && !bands.length) { setErr('沒有找到圖片檔'); return }
     imgs.sort((a, b) => a.path.localeCompare(b.path)); bands.sort((a, b) => a.path.localeCompare(b.path))
     let added = 0, dup = 0, nBands = 0, stop = false
@@ -77,13 +85,18 @@ export default function FrameMode({ meta, openGuide, eid, onChanged, onDone }) {
         if (r.skipped) bad.push(`${bands[i].path}：${r.skipped}`); else nBands++
       } catch (e) { setErr(e.message); stop = true }
     }
+    let comp = null
+    if (nOrphan && nBands && !stop) {
+      setProgress({ done: 0, total: nOrphan, what: '沒有彩色照片的拍攝：用波段合成彩色照片並找植株' })
+      try { comp = await api(`/api/exps/${eid}/frames/compose`, { method: 'POST' }); added += comp.made } catch (e) { setErr(e.message) }
+    }
     setProgress({ done: imgs.length, total: imgs.length, what: '照資料夾名稱分處理' })
     try { await api(`/api/exps/${eid}/frames/folders`, { method: 'POST', body: JSON.stringify({ only_blank: true }) }) } catch (e) { setErr(e.message) }
     let spec = null
     if (nBands) try { spec = await api(`/api/exps/${eid}/frames/spectral`, { method: 'POST' }) } catch (e) { setErr(e.message) }
     setProgress(null)
     const fs = await refreshFrames(eid)
-    setNote({ added, dup, bad, nBands, spec, askedBands: withBands, withBandPhotos: fs.filter(f => f.n_bands).length, auto: fs.filter(f => f.meta.source?.startsWith('database')).length, named: fs.filter(f => f.meta.light).length, total: fs.length })
+    setNote({ added, dup, bad, nBands, spec, composed: comp?.made || 0, short: comp?.short || [], askedBands: withBands, withBandPhotos: fs.filter(f => f.n_bands).length, auto: fs.filter(f => f.meta.source?.startsWith('database')).length, named: fs.filter(f => f.meta.light).length, total: fs.length })
     setFid(f => f ?? (fs.find(needsWork) ?? fs[0])?.id ?? null)
   }
   const fromInput = e => { upload([...e.target.files].map(f => ({ file: f, path: f.webkitRelativePath || f.name }))); e.target.value = '' }
@@ -158,8 +171,11 @@ export default function FrameMode({ meta, openGuide, eid, onChanged, onDone }) {
             <>按 <b>選擇資料夾</b>（或把資料夾拖進下面的框），可以一次放好幾個資料夾。</>,
             <><b>一個處理一個資料夾</b>最省事：資料夾名稱就是處理（<code>A-1</code>、<code>紅光</code>、<code>0610_lettuce_5A</code> 都可以），日期從檔名的拍攝時間讀（<code>2026-06-26_12-41-00__Color.png</code>）。</>,
             <>一個資料夾裡有好幾個處理也可以：下一步填「每個處理幾株」，app 照拍攝順序分開。</>,
+            <><b>沒有彩色照片也可以</b>（v0.16）：儀器有時只存波段照片。直接選那個資料夾，app 會用三個波段合成彩色照片（標「合成」）。</>,
             <>要算<b>反射光譜</b>：直接選儀器的整個資料夾。彩色照片旁邊的 16 張波段照片（<code>…__L630.png</code>）會一起上傳，切株後每一株就有各波段反射率和光譜指數；指數圖（<code>…__LNDVI.png</code>）不會上傳。</>,
           ]} />
+        <PlantTypePanel exp={exp} meta={meta} setErr={setErr} openGuide={openGuide} onChanged={() => { refreshFrames(eid); refreshExps() }} />
+        <StressPanel exp={exp} meta={meta} setErr={setErr} openGuide={openGuide} nFrames={frames.length} onChanged={() => { refreshFrames(eid); refreshExps() }} />
         <div className={`drop ${over ? 'over' : ''}`} onDragOver={e => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
           {progress ? <>{progress.what} {progress.done} / {progress.total} …<progress value={progress.done} max={progress.total} /></>
             : <>把整張照片或資料夾拖到這裡 · Drop raw frames or a folder here</>}
@@ -175,15 +191,17 @@ export default function FrameMode({ meta, openGuide, eid, onChanged, onDone }) {
         </div>
         {meta?.instrument && <InstrumentPanel eid={eid} busy={!!progress} withBands={withBands} setErr={setErr} onDone={async job => {
           const fs = await refreshFrames(eid)
-          setNote({ added: job.frames, dup: job.duplicate, bad: job.problems || [], nBands: job.bands, spec: job.refreshed, withBandPhotos: fs.filter(f => f.n_bands).length,
+          setNote({ added: job.frames, dup: job.duplicate, bad: job.problems || [], nBands: job.bands, spec: job.refreshed, composed: job.composed || 0, short: [], askedBands: withBands, withBandPhotos: fs.filter(f => f.n_bands).length,
             auto: fs.filter(f => f.meta.source?.startsWith('database')).length, named: fs.filter(f => f.meta.light).length, total: fs.length })
           setFid(f => f ?? (fs.find(needsWork) ?? fs[0])?.id ?? null)
         }} />}
         {note && <div className="panel ok">
           <p>上傳完成：新增 <b>{note.added}</b> 張{note.dup ? `，${note.dup} 張之前已上傳過（略過）` : ''}{note.bad.length ? `，${note.bad.length} 張讀不了` : ''}。</p>
           <p className="small">{note.named === note.total ? `每一張都有處理了（${note.auto ? `${note.auto} 張從資料庫對出來，其餘` : ''}照資料夾名稱）。下一步看一眼對不對。` : `${note.named} / ${note.total} 張有處理；其餘 ${note.total - note.named} 張的資料夾名稱看不出處理，下一步在「資料夾與處理」填。`}</p>
+          {note.composed > 0 && <p className="small"><span className="compmark">合成</span> 其中 <b>{note.composed}</b> 張的拍攝沒有儀器的彩色照片（只有波段照片）：app 用 630、540、450 nm 三個波段照儀器的曲線合成了彩色照片，再照一般流程找植株。這些照片和切出的植株都會標「合成」。<a href="#" onClick={e => { e.preventDefault(); openGuide('types') }}>怎麼合成的 →</a></p>}
+          {note.short?.length > 0 && <p className="small warnc">有 {note.short.length} 次拍攝沒有彩色照片，三個波段（L630、L540、L450）也不齊，沒辦法合成：{note.short.slice(0, 4).join('、')}{note.short.length > 4 ? ' …' : ''}。把那次拍攝的整個資料夾再選一次。</p>}
           {note.nBands > 0 && <p className="small">波段照片：收到 <b>{note.nBands}</b> 張，{note.withBandPhotos} 張整張照片有波段可用；切株後每一株會多出各波段反射率和光譜指數{note.spec?.plants ? `（已替之前切好的 ${note.spec.plants} 株補算）` : ''}{note.spec?.waiting ? `。有 ${note.spec.waiting} 張照片切株後改過，要重新切才會算` : ''}。</p>}
-          {note.nBands === 0 && note.added + note.dup > 0 && note.withBandPhotos < note.total && <p className="small warnc"><b>沒有收到波段照片</b>，所以{note.withBandPhotos ? `有 ${note.total - note.withBandPhotos} 張照片` : '這些照片'}切出來的植株不會有反射光譜和光譜指數。
+          {(note.nBands === 0 || (!note.askedBands && note.composed > 0)) && note.added + note.dup > 0 && note.withBandPhotos < note.total && <p className="small warnc"><b>沒有收到波段照片</b>，所以{note.withBandPhotos ? `有 ${note.total - note.withBandPhotos} 張照片` : '這些照片'}切出來的植株不會有反射光譜和光譜指數。
             {note.askedBands === false ? <>上面「一起上傳波段照片」沒有勾。</> : note.askedBands ? <>選的資料夾裡只有彩色照片，沒有 <code>…__L630.png</code> 這類檔案（只複製彩色照片的資料夾就是這樣）。</> : null}
             {' '}不需要光譜就不用理會。要光譜：{meta?.instrument ? '用上面「從儀器電腦直接匯入」選同一個資料夾，或' : ''}把儀器上的整個資料夾再選一次。彩色照片不會重複，已經切好的植株會自動補算。</p>}
           {note.bad.length > 0 && <p className="small warnc">{note.bad.slice(0, 5).join('；')}</p>}
@@ -201,7 +219,8 @@ export default function FrameMode({ meta, openGuide, eid, onChanged, onDone }) {
             <><b>調整 🚩 的</b>：點照片打開。葉片歸錯株 → 「中心點」；兩株疊在一起 → 「手動圈選」；株號不對 → 「點選順序編號」。</>,
           ]} />
         {frames.length > 0 && view === 'grid' && <FolderPanel eid={eid} stamp={stamp} setErr={setErr} onApplied={() => { refreshFrames(eid); setLay(k => k + 1) }} openFrame={id => { setFid(id); setView('one') }} />}
-        {frames.length > 0 && <LayoutBar eid={eid} meta={meta} nTarget={todo.length} setErr={setErr} onApplied={() => { refreshFrames(eid); setLay(k => k + 1) }} />}
+        {frames.length > 0 && view === 'grid' && exp && meta?.plant_types && <p className="small muted" style={{ margin: '10px 0 0' }}>植物類型：<b>{meta.plant_types.types.find(t => t.key === (exp.plant_type || meta.plant_types.default))?.zh}</b>（{meta.plant_types.types.find(t => t.key === (exp.plant_type || meta.plant_types.default))?.short}）· 什麼算植株：<b>{exp.stress ? meta.plant_types.stress?.on.zh : meta.plant_types.stress?.off.zh}</b> · 要換 → <a href="#" onClick={e => { e.preventDefault(); setStep(1) }}>回 a 上傳</a></p>}
+        {frames.length > 0 && <LayoutBar eid={eid} meta={meta} stem={(exp?.plant_type || meta?.plant_types?.default) === 'banana'} nTarget={todo.length} setErr={setErr} onApplied={() => { refreshFrames(eid); setLay(k => k + 1) }} />}
         {frames.length > 0 && view === 'grid' && <details className="rx" open={picked.size > 0 || undefined}>
           <summary>個別照片另外填（處理、日期、批次）</summary>
           <MetaBar eid={eid} frames={frames} shown={shown} picked={picked} setPicked={setPicked} setErr={setErr} onApplied={() => refreshFrames(eid)} />
@@ -232,7 +251,7 @@ export default function FrameMode({ meta, openGuide, eid, onChanged, onDone }) {
                 <div className="fcap">
                   <label className="fpick" title="選起來，在上面的「個別照片另外填」一次填。按住 Shift 再點 = 從上一張選到這一張">
                     <input type="checkbox" checked={picked.has(f.id)} onChange={() => {}} onClick={e => togglePick(f, e)} /> 選取</label>
-                  <b>{f.meta.light || <span className="warnc">未填處理</span>}</b> <span className="muted">{(f.meta.date || '').slice(5)} {f.meta.time || f.filename}</span>{f.n_bands > 0 && <span className="bandtag" title={f.bands_deleted ? '整張波段原檔已刪除；切好的植株保有波段切圖。要重新切株得重新上傳波段照片' : `這次拍攝有 ${f.n_bands} 張波段照片：切株後會算反射率和光譜指數`}>{f.n_bands} 波段{f.bands_deleted ? '（原檔已刪）' : ''}</span>}<br />
+                  <b>{f.meta.light || <span className="warnc">未填處理</span>}</b> <span className="muted">{(f.meta.date || '').slice(5)} {f.meta.time || f.filename}</span>{f.composed && <span className="compmark" title={`這次拍攝沒有儀器的彩色照片：這張是 app 用 ${f.composed.r}、${f.composed.g}、${f.composed.b} nm 三個波段合成的`}>合成</span>}{f.n_bands > 0 && <span className="bandtag" title={f.bands_deleted ? '整張波段原檔已刪除；切好的植株保有波段切圖。要重新切株得重新上傳波段照片' : `這次拍攝有 ${f.n_bands} 張波段照片：切株後會算反射率和光譜指數`}>{f.n_bands} 波段{f.bands_deleted ? '（原檔已刪）' : ''}</span>}<br />
                   <span className="small">{f.plants.length ? `${f.plants.length} 株（${f.plants[0]}–${f.plants[f.plants.length - 1]}）` : '沒有植株'}
                     {f.meta.n_expected && f.plants.length !== f.meta.n_expected ? <span className="warnc"> ≠ 資料庫 {f.meta.n_expected}</span> : ''}
                     {f.n_contacts > 0 && <span className="warnc" title="有植株相接"> · ⇄ 相接</span>}
@@ -292,7 +311,7 @@ export default function FrameMode({ meta, openGuide, eid, onChanged, onDone }) {
 }
 
 // Plants per photo and numbering order for the whole experiment; "apply" changes every photo that is not cut yet.
-function LayoutBar({ eid, meta, nTarget, setErr, onApplied }) {
+function LayoutBar({ eid, meta, stem, nTarget, setErr, onApplied }) {
   const [lay, setLay] = useState(null)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState(null)
@@ -317,7 +336,7 @@ function LayoutBar({ eid, meta, nTarget, setErr, onApplied }) {
         <button disabled={busy || !nTarget} onClick={() => apply('uncut')}>套用到還沒切的 {nTarget} 張</button>
         <button className="ghost small" disabled={busy} onClick={() => apply('none')}>只存成預設</button>
       </div>
-      <p className="small muted" style={{ margin: '6px 0 0' }}>{msg || '每張株數 0 = 自動（資料庫有紀錄就用資料庫的株數；否則電腦自己數，葉片相接的也會試著分開）。每張株數都一樣時，直接填數字最穩。這裡管整個實驗；某一張不一樣時，打開那張在「設定」另外選，或用「點選順序編號」。'}</p>
+      <p className="small muted" style={{ margin: '6px 0 0' }}>{msg || (stem ? '每張株數 0 = 自動：相連的一群葉片算一株（香蕉）。植株彼此不相接時這樣就對。葉片互相碰到的幾株會被算成一株：這時填上每張株數，電腦會把最大的一團分開，再請你檢查中心點有沒有落在假莖上（沒有就拖過去）。' : null) || '每張株數 0 = 自動（資料庫有紀錄就用資料庫的株數；否則電腦自己數，葉片相接的也會試著分開）。每張株數都一樣時，直接填數字最穩。這裡管整個實驗；某一張不一樣時，打開那張在「設定」另外選，或用「點選順序編號」。'}</p>
     </div>
   )
 }
@@ -671,6 +690,7 @@ function Editor({ eid, fid, exp, meta, setErr, onDone, onChange, onDeleted, goNe
                 {contactsOf(p.plant).length > 0 && <span className="warnc">⇄ 和第 {contactsOf(p.plant).join('、')} 株相接</span>}
               </td></tr>)}</tbody>
           </table>
+          {exp?.stress && <p className="small muted">這個實驗開了<b>逆境</b>選項：連在植株上的黃褐色部分也算進那一株，面積是綠色＋黃褐的整株。</p>}
           <p className="small muted">植株像素共 {res.plant_px.toLocaleString()}；沒有歸給任何一株 {res.unassigned_px.toLocaleString()} px（灰色）{res.ignored_px > 0 && <>；標成「不是植株」 {res.ignored_px.toLocaleString()} px</>}。
             {ppc ? <> 比例尺 {ppc} px/cm（這個實驗的設定）。</> : <> 這個實驗還沒設定比例尺，所以只有像素；切出的影像是原尺寸，之後設定了就能直接換成 cm。</>}</p>
         </details>}
@@ -780,12 +800,12 @@ function InstrumentPanel({ eid, busy, withBands, setErr, onDone }) {
           {!rows ? <p className="muted small">讀取儀器電腦的資料夾…</p> : <div className="instlist">
             {shown.slice(0, 300).map(r => <label key={r.name} className={`chk ${sel.has(r.name) ? 'on' : ''}`}>
               <input type="checkbox" checked={sel.has(r.name)} onChange={e => { const s = new Set(sel); e.target.checked ? s.add(r.name) : s.delete(r.name); setSel(s) }} />
-              <span className="mono">{r.name}</span><span className="muted small">{r.date} · {r.captures} 張{r.with_bands ? (r.with_bands < r.captures ? ` · 波段 ${r.with_bands} 張` : ' · 有波段') : ' · 沒有波段'}</span></label>)}
+              <span className="mono">{r.name}</span><span className="muted small">{r.date} · {r.captures} 張{r.no_colour ? ` · ${r.no_colour} 張沒有彩色照片（會用波段合成）` : ''}{r.with_bands ? (r.with_bands < r.captures ? ` · 波段 ${r.with_bands} 張` : ' · 有波段') : ' · 沒有波段'}</span></label>)}
             {!shown.length && <span className="muted small">沒有符合的資料夾。</span>}
           </div>}
           <div className="ctrl" style={{ marginBottom: 0 }}>
             <button disabled={!sel.size || busy} onClick={start}>匯入選的 {sel.size} 個資料夾（{nCap} 張照片{withBands ? '，含波段' : '，不含波段'}）</button>
-            <span className="small muted">每張照片連波段約 110 MB，一個資料夾（6 張）大約 1–2 分鐘。要不要帶波段，用上面的「一起上傳波段照片」決定。</span>
+            <span className="small muted">每張照片連波段約 110 MB，一個資料夾（6 張）大約 1–2 分鐘。要不要帶波段，用上面的「一起上傳波段照片」決定；沒有彩色照片的拍攝一定會帶 630、540、450 nm 三個波段，用來合成彩色照片。</span>
           </div>
         </>}
     </>}

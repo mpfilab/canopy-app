@@ -339,3 +339,52 @@ table.pmat td, table.pmat th { text-align:center; padding:3px 8px; font-size:12p
 .instlist label.on { background:rgba(120,200,150,.12); }
 .instlist .mono { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px; }
 table.lightgrid td { padding:2px 4px; } table.lightgrid input.txt { padding:4px 6px; }
+
+/* v0.16 plant type */
+.ptgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(330px, 1fr)); gap:10px; margin-top:8px; }
+.ptcard { display:flex; gap:12px; align-items:flex-start; text-align:left; background:#0f1512; border:1.5px solid var(--line); border-radius:12px; padding:10px; color:var(--text); cursor:pointer; font:inherit; }
+.ptcard.on { border-color:#4fbf7a; background:#12241a; } .ptcard.static { cursor:default; } .ptcard:disabled { opacity:.7; }
+.ptcard svg { flex:none; border-radius:10px; } .pttext { display:flex; flex-direction:column; gap:4px; line-height:1.5; }
+.typetag { display:inline-block; font-size:11px; line-height:1.4; padding:0 6px; border-radius:4px; background:#8a6d1f; color:#fff; font-weight:600; vertical-align:middle; }
+.typenote { border-top:1px dashed var(--line); padding-top:6px; margin-top:8px; }
+
+/* v0.16 index picture + markers */
+.mkgrid { grid-template-columns:minmax(0, 1.25fr) minmax(0, 1fr); }
+.mkstage { position:relative; background:#0c0f0d; border:1px solid var(--line); border-radius:10px; padding:4px; text-align:center; }
+.mkzoom { position:absolute; top:8px; right:8px; z-index:2; display:flex; align-items:center; gap:4px; background:rgba(12,15,13,.82); border:1px solid var(--line); border-radius:8px; padding:3px 5px; }
+.mkzoom button { padding:2px 8px; min-width:30px; } .mkzoom span { min-width:38px; text-align:center; }
+.mksvg { display:block; width:100%; max-height:64vh; margin:0 auto; user-select:none; cursor:crosshair; touch-action:none; }
+.mksvg.tool-move { cursor:default; } .mksvg.tool-move.zoomed { cursor:grab; } .mksvg.tool-move .mk:not(.halo) { cursor:move; }
+.mksvg .mk { fill:rgba(255,255,255,.06); stroke:#fff; stroke-width:2; } .mksvg .mk.halo { fill:none; stroke:#000; stroke-width:5; opacity:.75; }
+.mksvg .sel .mk:not(.halo) { stroke:#ffe14d; stroke-width:3; fill:rgba(255,225,77,.14); }
+.mksvg .mkgrip { stroke:#fff; stroke-width:1.5; cursor:move; } .mksvg .sel .mkgrip { stroke:#ffe14d; stroke-width:3; }
+.mksvg .mklabel { fill:#fff; font-weight:700; paint-order:stroke; stroke:#000; stroke-width:.14em; pointer-events:none; }
+.mksvg .mkdot { fill:#fff; stroke:#000; stroke-width:.5; pointer-events:none; }
+.mksvg .mkhandle { fill:#fff; stroke:#000; stroke-width:1.5; cursor:nwse-resize; }
+.mksvg .draft .mk { fill:rgba(255,225,77,.12); stroke:#ffe14d; stroke-dasharray:6 4; } .mksvg .draft polyline.mk { fill:none; } .mksvg .ghost { opacity:.7; pointer-events:none; }
+.mksvg .mkstart { fill:#ffe14d; stroke:#000; stroke-width:.5; }
+.mktools { margin-bottom:6px; flex-wrap:wrap; } .mkscale { margin-top:8px; }
+.cbarbox2 { max-width:520px; } .cbar2 { border-radius:4px; border:1px solid var(--line); }
+.cbar2ticks { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin-top:2px; }
+.mktable td { vertical-align:top; } .mktable tr { cursor:pointer; }
+.mknum { display:inline-block; min-width:20px; padding:0 5px; border-radius:10px; color:#fff; font-weight:700; font-size:12px; text-align:center; }
+input.mkname { width:92px; padding:2px 5px; font-size:13px; }
+.valwrap { max-height:340px; overflow:auto; } .valtable tr { cursor:pointer; } .valtable thead th { position:sticky; top:0; background:var(--card); }
+.valtable td.selcol, .valtable th.selcol { background:rgba(255,225,77,.10); }
+/* v0.16 start: choose the mode */
+.startbox { margin-top:10px; } .startbox h3 { margin:0 0 4px; font-size:16px; }
+.modegrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:10px; margin:8px 0; }
+.modegrid .ptcard.soon { opacity:.55; cursor:default; border-style:dashed; }
+.modebadge { display:inline-flex; align-items:center; gap:6px; padding:2px 10px 2px 4px; border:1px solid var(--line); border-radius:16px; font-size:13px; background:#0f1512; }
+.modebadge svg { border-radius:50%; }
+
+/* v0.16 stress option */
+.stresstag { margin-left:6px; padding:0 7px; border-radius:10px; background:#3a2c1a; color:#e0b98a; border:1px solid #7d5f3c; font-size:12px; }
+/* v0.16: pictures that zoom (review step, large viewer) and the colour photo beside the index picture */
+.zoompic { position:relative; overflow:hidden; width:fit-content; max-width:100%; margin:0 auto; border-radius:10px; touch-action:none; user-select:none; }
+.zoompic img.view { margin:0; will-change:transform; } .zoompic.zoomed img.view { cursor:grab; }
+.mkgrid.wide { grid-template-columns:minmax(0, 1.9fr) minmax(0, 1fr); }
+.mkpair { display:grid; grid-template-columns:1fr 1fr; gap:4px; }
+.mkpane { position:relative; min-width:0; }
+.mkpanelabel { position:absolute; left:6px; top:6px; z-index:1; padding:1px 8px; border-radius:8px; background:rgba(12,15,13,.82); border:1px solid var(--line); font-size:12px; pointer-events:none; }
+.lbox.wide { width:min(1640px, 100%); }

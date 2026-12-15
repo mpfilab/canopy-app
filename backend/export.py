@@ -7,6 +7,8 @@ import pandas as pd
 import store
 import calib
 from stats import compare, TESTS, PSEUDOREP_NOTE
+import markers
+import planttypes
 from traits import TRAITS, FORMULAS, TRAIT_DOCS, scaled, values
 import indices
 import spectral
@@ -16,7 +18,7 @@ import frames
 import harvest
 import lightrec
 
-APP_VERSION = "0.15.0"
+APP_VERSION = "0.16.0"
 
 
 def versions():
@@ -68,6 +70,7 @@ def _naming_cols(r):
     m = store.image_meta(r)
     return dict(batch=m.get("batch"), date=m.get("date"), light=m.get("light"), plant_no=m.get("plant"),
                 image_source=m.get("image_source"),      # instrument (Color.png) / composite (mask + 3 bands) / frame_cut
+                colour_from=m.get("colour_from"),        # "bands": the whole photo had no Color.png and was put together from three bands
                 frame_file=m.get("frame_file"),          # frame_cut: the raw photo, and where the cut-out sits in it [x, y, w, h]
                 frame_bbox=str(m["frame_bbox"]) if m.get("frame_bbox") else None,
                 touches_plants=",".join(map(str, m.get("frame_contacts") or [])) or None,
@@ -159,6 +162,23 @@ def evaluate(eid, conditions=None, control=None, trait="solidity", include_unrev
     return res
 
 
+MARKER_NOTE = ("在植株上放的標記（點、圓、方框、手畫外框），一個標記一列。只算形狀裡屬於這一株的像素：area_px = 那些像素的數目，"
+               "area_shape_px = 形狀本身的大小（圓 πr²、方框 寬×高），cover = 兩者的比例。x、y、r、w、h 的單位是這一株影像的像素。"
+               "各波段是平均反射率 %，指數是每個像素先算再平均；sd_ 開頭的欄是標記內像素的標準差。同一個名稱的標記是用來互相比較的；"
+               "kind = leaf 是沿著一片葉子外緣畫的外框。標記裡的像素不是獨立的重複，統計要以植株為單位。")
+
+
+def marker_sheet(eid, ppc=None):
+    """One row per marker for the Excel file / data package ([] when the experiment has none)."""
+    out = []
+    for r in markers.table(eid, ppc):
+        row = {k: v for k, v in r.items() if k not in ("values", "sd")}
+        row.update(r["values"])
+        row.update({f"sd_{k}": v for k, v in r["sd"].items()})
+        out.append(row)
+    return out
+
+
 def export_xlsx(eid, conditions=None, control=None, include_unreviewed=True):
     exp = store.load_exp(eid)
     control = control or exp.get("control")
@@ -188,13 +208,17 @@ def export_xlsx(eid, conditions=None, control=None, include_unreviewed=True):
               for r, _ in recs if r.get("spectral") for k, v in (r["spectral"].get("spread") or {}).items()]
     params = [dict(item=f"exp:{k}", value=str(exp.get(k))) for k in ("id", "name", "notes", "created", "px_per_cm")]
     params += [dict(item=f"scale:{k}", value=str(v)) for k, v in (exp.get("scale") or {}).items()]
+    params += [dict(item="exp:plant_type", value=f"{planttypes.key_of(exp)} ({planttypes.TYPES[planttypes.key_of(exp)]['zh']})")]
+    params += [dict(item="exp:stress", value=f"{bool(exp.get('stress'))} ({planttypes.STRESS['on' if exp.get('stress') else 'off']['zh']})")]
+    if exp.get("stress"):
+        params += [dict(item="stress:rule", value=planttypes.STRESS["rule"]), dict(item="stress:limits", value=planttypes.STRESS["limits"])]
     params += [dict(item="control", value=str(control)), dict(item="conditions", value=", ".join(conditions or [])),
                dict(item="include_unreviewed", value=str(include_unreviewed))]
     params += [dict(item=f"day0:{b or '(no batch)'}", value=f"{v} ({harvest.get_day0(exp)['kind']})") for b, v in sorted(harvest.get_day0(exp)["dates"].items())]
     params += [dict(item=f"default:{k}", value=str(v)) for k, v in exp["defaults"].items()]
     params += [dict(item=f"version:{k}", value=v) for k, v in versions().items()]
     how = [dict(column=k, name=f"{d['zh']} {d['en']}", unit=d["unit"], meaning=d["meaning"], how_measured=d["how"],
-                formula=d["formula"], caveat=d["caveat"]) for k, d in TRAIT_DOCS.items()]
+                formula=d["formula"], caveat=d["caveat"]) for k, d in planttypes.trait_docs(planttypes.key_of(exp)).items()]
     if spec_cols:
         how += [dict(column=k, name=f"{d['zh']} {d['en']}", unit=d["unit"], meaning=d["meaning"], how_measured=d["how"], formula=d["formula"], caveat=d["caveat"])
                 for k, d in spectral.docs(sorted(int(c[5:]) for c in spec_cols if c.startswith("refl_"))).items() if k in spec_cols]
@@ -225,6 +249,7 @@ def export_xlsx(eid, conditions=None, control=None, include_unreviewed=True):
         dict(item="單位 units", text=scale_text(exp)),
         dict(item="每個數值怎麼量", text="見 how_measured 分頁；電腦怎麼找植株見 segmentation 分頁"),
         dict(item="area_is_lower_bound", text="植株碰到畫面裁切線：實際面積比表中大 / plant cut by the frame; true area is larger"),
+        *([dict(item="逆境選項 stress", text="這個實驗開了「逆境（黃化、褐化也算）」：" + planttypes.STRESS["rule"] + " 面積、形狀、顏色和光譜指數都是把黃褐部分算在內的整株數值，不另外分成綠色和黃褐。" + planttypes.STRESS["limits"])] if exp.get("stress") else []),
         dict(item="reviewed", text="有黃框旗標的照片是否已有人確認過 / whether a flagged image was checked by a person"),
         dict(item="image_source = frame_cut", text="從整張原始照片切出的植株（原尺寸，不縮放）：每張照片的中心點、參數、相接的植株見 frames 分頁；"
                                                    "touches_plants = 和哪幾株相接（分界是估計的）；frame_bbox = 切出的影像在原始照片裡的位置 [x, y, 寬, 高]"),
@@ -242,12 +267,17 @@ def export_xlsx(eid, conditions=None, control=None, include_unreviewed=True):
                                   "和 light_dli（= 總光量 × 光週期 × 0.0036，mol m-2 d-1）。同一個處理名稱在不同批次可以是不同的光條件。這些欄不做檢定。"),
         dict(item="skipped", text=f"{len(skipped)} 張未納入（見 skipped 分頁）"),
     ])
+    marker_rows = marker_sheet(eid, exp.get("px_per_cm"))
+    if marker_rows:
+        readme = pd.concat([readme, pd.DataFrame([dict(item="markers", text=MARKER_NOTE)])], ignore_index=True)
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
         readme.to_excel(w, sheet_name="README", index=False)
         pp.to_excel(w, sheet_name="per_plant", index=False)
         if within:
             pd.DataFrame(within).to_excel(w, sheet_name="spectral_within_plant", index=False)
+        if marker_rows:
+            pd.DataFrame(marker_rows).to_excel(w, sheet_name="markers", index=False)
         pd.DataFrame(summ).to_excel(w, sheet_name="per_condition", index=False)
         by_date, change = by_date_tables(pp, traits)
         if by_date:                            # batch + treatment + date: the numbers behind the growth curves

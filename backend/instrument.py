@@ -44,7 +44,9 @@ def _ps(script, timeout=120):
 
 
 def list_folders(refresh=False):
-    """[dict(name, captures, with_bands, modified)] of the session folders, newest first. Cached for two minutes."""
+    """[dict(name, captures, with_bands, no_colour, date)] of the session folders, newest first. Cached for two minutes.
+    captures = shots with a colour photo or with the three bands' red one (L630); no_colour = shots among them that
+    have band photos only (v0.16: their colour photo is put together from three bands when they are brought in)."""
     if not available():
         raise RuntimeError("這台主機沒有設定儀器電腦")
     with _lock:
@@ -53,13 +55,18 @@ def list_folders(refresh=False):
     win = ROOT.replace("/", "\\")
     out = _ps(f"foreach ($d in [IO.Directory]::EnumerateDirectories('{win}')) {{ $cf = @([IO.Directory]::EnumerateFiles($d, '*__Color.png')); "
               f"$b = @([IO.Directory]::EnumerateFiles($d, '*__L405.png')).Count; "
-              "if ($cf.Count -gt 0) { $first = ($cf | Sort-Object | Select-Object -First 1); [IO.Path]::GetFileName($d) + \"`t\" + $cf.Count + \"`t\" + $b + \"`t\" + [IO.Path]::GetFileName($first) } }")
+              "$cs = New-Object 'System.Collections.Generic.HashSet[string]'; foreach ($f in $cf) { [void]$cs.Add([IO.Path]::GetFileName($f).Replace('__Color.png', '')) }; "
+              "$nc = 0; $first = $null; foreach ($f in [IO.Directory]::EnumerateFiles($d, '*__L630.png')) { $n = [IO.Path]::GetFileName($f); "
+              "if (-not $cs.Contains($n.Replace('__L630.png', ''))) { $nc++ }; if ($first -eq $null -or $n -lt $first) { $first = $n } }; "
+              "foreach ($f in $cf) { $n = [IO.Path]::GetFileName($f); if ($first -eq $null -or $n -lt $first) { $first = $n } }; "
+              "if ($cf.Count + $nc -gt 0) { [IO.Path]::GetFileName($d) + \"`t\" + $cf.Count + \"`t\" + $b + \"`t\" + $first + \"`t\" + $nc } }")
     rows = []
     for line in out.splitlines():
         p = line.rstrip("\r").split("\t")
-        if len(p) == 4 and _SAFE.match(p[0]):
+        if len(p) == 5 and _SAFE.match(p[0]):
             m = re.match(r"(\d{4}-\d{2}-\d{2})", p[3])
-            rows.append(dict(name=p[0], captures=int(p[1]), with_bands=min(int(p[2]), int(p[1])), date=m[1] if m else ""))
+            n = int(p[1]) + int(p[4])
+            rows.append(dict(name=p[0], captures=n, with_bands=min(int(p[2]), n), no_colour=int(p[4]), date=m[1] if m else ""))
     rows.sort(key=lambda r: (r["date"], r["name"]), reverse=True)
     with _lock:
         _cache.update(t=time.time(), rows=rows)
@@ -70,8 +77,19 @@ def _files(folder, with_bands):
     win = f"{ROOT}/{folder}".replace("/", "\\")
     out = _ps(f"foreach ($f in [IO.Directory]::EnumerateFiles('{win}', '*__*.png')) {{ [IO.Path]::GetFileName($f) }}")
     names = [n.strip() for n in out.splitlines() if n.strip()]
-    shots = {n[: -len("__Color.png")] for n in names if n.endswith("__Color.png")}          # band photos without a colour photo are of no use here
-    keep = [n for n in names if n.endswith("__Color.png") or (with_bands and spectral.parse_band_name(n) and spectral.parse_band_name(n)[0] in shots)]
+    return pick_files(names, with_bands)
+
+
+def pick_files(names, with_bands):
+    """Which files of a session folder to bring in: every colour photo; every band photo when with_bands; and for a
+    shot without a colour photo always the three bands its colour photo is put together from."""
+    shots = {n[: -len("__Color.png")] for n in names if n.endswith("__Color.png")}
+    rgb = set(spectral.COLOUR_BANDS.values())
+    keep = []
+    for n in names:
+        b = spectral.parse_band_name(n)
+        if n.endswith("__Color.png") or (b and (with_bands or (b[0] not in shots and b[1] in rgb))):
+            keep.append(n)
     return sorted(keep, key=lambda n: (not n.endswith("__Color.png"), n))        # colour photos first
 
 
@@ -102,7 +120,7 @@ def start(eid, names, with_bands=True):
     with _lock:
         if (_jobs.get(eid) or {}).get("state") == "running":
             raise ValueError("這個實驗已經有一個匯入在進行")
-        _jobs[eid] = dict(state="running", folders=list(names), folder=None, k=0, files_done=0, files_total=0, frames=0, duplicate=0, bands=0,
+        _jobs[eid] = dict(state="running", folders=list(names), folder=None, k=0, files_done=0, files_total=0, frames=0, duplicate=0, bands=0, composed=0,
                           problems=[], started=store.now(), what="準備中")
     threading.Thread(target=_run, args=(eid, list(names), bool(with_bands)), daemon=True).start()
     return job(eid)
@@ -143,7 +161,9 @@ def _run(eid, names, with_bands):
                         probs.append(f"{folder}/{n}：{ex}")
                 (tmp / n).unlink(missing_ok=True)
                 _set(eid, files_done=i + 1, frames=fr, duplicate=dup, bands=nb, problems=probs)
-        _set(eid, what="照資料夾名稱分處理", folder=None)
+        _set(eid, what="沒有彩色照片的拍攝：用波段合成", folder=None)
+        comp = frames.compose_missing(eid)
+        _set(eid, composed=len(comp["made"]), frames=job(eid)["frames"] + len(comp["made"]), what="照資料夾名稱分處理")
         folders_mod.apply_rule(eid, only_blank=True)
         sp = frames.refresh_spectral(eid)
         _set(eid, state="done", what="完成", finished=store.now(), refreshed=sp)

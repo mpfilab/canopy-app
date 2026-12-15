@@ -50,6 +50,7 @@ ID_DOCS = [
     ("flags", "品質", "app 的旗標（cut_by_frame 超出畫面、touches_neighbour 和鄰株相接 …）", "", ""),
     ("area_is_lower_bound", "品質", "植株超出畫面：面積和長度是低估值", "", ""),
     ("image_source", "品質", "instrument（儀器的 Color.png）／composite（沒有 Color.png，用遮罩加 3 個波段合成）／frame_cut（從整張照片切出）", "", "composite 的顏色只是近似值：色相、飽和度、L*a*b* 不能和其他來源比；形狀不受影響"),
+    ("colour_from", "品質", "bands = 整張照片沒有儀器的 Color.png，彩色照片是 app 用 630／540／450 nm 三個波段照儀器的曲線合成的", "", "和儀器自己存的彩色照片比過：平均差約 1 個灰階（0–255），最多差 5 個"),
     ("n_manual_edits", "品質", "這張影像被人工修改過幾次", "", ""),
     ("px_per_cm", "品質", "這個實驗的比例尺", "px/cm", "沒有設定時是空白，也就沒有 _cm / _cm2 的欄"),
     ("spectral_px", "光譜", "算反射率用了幾個像素", "px", ""),
@@ -86,7 +87,7 @@ def _rows(eid, include_excluded):
         row = dict(image_id=r["id"], plant_uid=f"{b}/{l}/{int(p):02d}" if key else None, batch=b or None, treatment=l, plant_no=p,
                    date=m.get("date"), time=m.get("time"), day=harvest.day_of(d0, b, m.get("date")), day0_date=d0["dates"].get(b), day0_kind=d0["kind"] if d0["dates"].get(b) else None,
                    condition=r.get("condition"), status=r["status"], reviewed=r.get("reviewed", False), flags=";".join(r.get("flags", [])),
-                   area_is_lower_bound=bool(r.get("cut_included")), image_source=m.get("image_source"), n_manual_edits=len(r.get("edits", [])), px_per_cm=ppc,
+                   area_is_lower_bound=bool(r.get("cut_included")), image_source=m.get("image_source"), colour_from=m.get("colour_from"), n_manual_edits=len(r.get("edits", [])), px_per_cm=ppc,
                    spectral_px=sp.get("n_px"), spectral_saturated_px=sp.get("saturated_px"), spectral_dropped_bands=";".join(map(str, sp.get("dropped_bands") or [])) or None,
                    **values(r, ppc))
         if include_excluded:
@@ -277,6 +278,14 @@ def build_zip(eid, version, images=True, bands=False, include_excluded=False):
                                   **harvest.export_row(h, hr)))
             if hrows:
                 z.writestr("harvest.csv", _csv(hrows, list(hrows[0])))
+        import export as export_mod
+        mrows = export_mod.marker_sheet(eid, e.get("px_per_cm"))
+        if mrows:
+            cols_m = []
+            for r in mrows:
+                cols_m += [k for k in r if k not in cols_m]
+            z.writestr("markers.csv", _csv(mrows, cols_m))
+            z.writestr("markers_README.txt", export_mod.MARKER_NOTE + "\n")
         lrows = []
         if lightrec.has_any(lh):
             seen = set()
